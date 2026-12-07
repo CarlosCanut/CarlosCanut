@@ -3,18 +3,40 @@
 * 🖥️  LinkedIn [Carlos Canut](http://www.linkedin.com/in/carlos-canut-06b322181)
 * ✉️  You can contact me at [canutdominguez@gmail.com](mailto:canutdominguez@gmail.com)
 
-I'd consolidate everything into **3 Markdown cells and 3 Python cells**, keeping only the section separator comments and removing the individual explanatory comments.
+We'll follow the same approach as the original STT Cross Sell notebook, deriving the database and table names from `OUTPUT_ADLS_PATH`.
+
+**No additional Synapse pipeline parameters are required.** You can keep your existing `INPUT_ADLS_PATH`, `OUTPUT_ADLS_PATH` and `MODEL_PATH`.
+
+I'm assuming the original naming convention uses the last two directories of the output path. We haven't seen the original extraction code yet, so verify this convention against your team's folder structure.
+
+For example:
+
+```text
+abfss://ddz@storageaccount.dfs.core.windows.net/RECOMMENDATION/INACTIVE_CUSTOMERS/
+```
+
+| Variable | Automatically derived value |
+|---|---|
+| `output_schema_name` | `RECOMMENDATION` |
+| `output_table` | `INACTIVE_CUSTOMERS` |
+| `table_identifier` | `` `RECOMMENDATION`.`INACTIVE_CUSTOMERS` `` |
+| `output_path` | Original ADLS output directory |
+
+I've also aligned the internal variable names with the original notebook, so both implementations are easier to maintain.
 
 # Cell 1 — Markdown
 
 ```markdown
 # 14. Write output
 
-Publish the final inactive customer product recommendations to ADLS
-in Parquet format and register the corresponding external table
-in the Spark catalog.
+Publish the inactive customer product recommendation snapshot to
+the configured ADLS output directory and register the corresponding
+external table in the Spark catalog.
 
 ## 14.1. Output configuration and validation
+
+Derive the database and table identifiers from the ADLS output
+folder structure.
 
 Validate the output destination, recommendation ranks, customer
 uniqueness, expected schema and execution metadata before replacing
@@ -29,72 +51,105 @@ the previous snapshot.
 # ============================================================
 
 import re
+from urllib.parse import urlparse
 from pyspark.sql import functions as F
 
 CUSTOMER_KEY = "customer_id"
 RANKS = [1, 2, 3, 4, 5]
 SINGLE_FILE = True
 SHOW_SAMPLE = False
-INPUT_PATHS = []
 
 output_path = OUTPUT_ADLS_PATH.strip().rstrip("/")
-database = DDZ_DATABASE.strip()
-table_name = FULL_OUTPUT_TABLE.strip()
 
 
 # ============================================================
-# OUTPUT PATH AND IDENTIFIER VALIDATION
+# OUTPUT PATH VALIDATION
 # ============================================================
 
-if not re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", database):
-    raise ValueError(f"Invalid database name: {database}")
+def validate_adls_path(path):
 
-if not re.fullmatch(
-    re.escape(database) + r"\.[A-Za-z_][A-Za-z0-9_]*",
-    table_name,
-    re.IGNORECASE
-):
-    raise ValueError(f"Invalid table name: {table_name}")
-
-table_id = ".".join(
-    f"`{part}`" for part in table_name.split(".")
-)
-
-def check_path(path):
     path = path.strip().rstrip("/")
 
     if not re.fullmatch(
         r"abfss://[\w-]+@[\w.-]+/[\w ./=-]+",
         path
     ):
-        raise ValueError(f"Invalid ADLS path: {path}")
+        raise ValueError(
+            f"Invalid ADLS directory path: {path}"
+        )
 
     if any(
         part in ("", ".", "..")
-        for part in path.split("/")[3:]
+        for part in urlparse(path).path.strip("/").split("/")
     ):
-        raise ValueError(f"Ambiguous ADLS path: {path}")
+        raise ValueError(
+            f"Ambiguous ADLS directory path: {path}"
+        )
 
     return path
 
-output_path = check_path(output_path)
 
-for source_path in INPUT_PATHS:
-    source_path = check_path(source_path)
+output_path = validate_adls_path(output_path)
+
+input_paths = [INPUT_ADLS_PATH]
+
+if MODEL_PATH.strip().lower().startswith("abfss://"):
+    input_paths.append(MODEL_PATH)
+
+for input_path in input_paths:
+
+    input_path = validate_adls_path(input_path)
 
     if (
-        output_path == source_path
-        or output_path.startswith(source_path + "/")
-        or source_path.startswith(output_path + "/")
+        output_path == input_path
+        or output_path.startswith(input_path + "/")
+        or input_path.startswith(output_path + "/")
     ):
         raise ValueError(
-            f"Output path overlaps an input path: {source_path}"
+            f"Output path overlaps an input path: {input_path}"
         )
 
-if not INPUT_PATHS:
-    print("[WARNING] Input path overlap validation skipped.")
+print("[SUCCESS] Output path validated.")
 
-print("[SUCCESS] Output configuration validated.")
+
+# ============================================================
+# DERIVE DATABASE AND TABLE IDENTIFIERS
+# ============================================================
+
+output_folders = (
+    urlparse(output_path)
+    .path
+    .strip("/")
+    .split("/")
+)
+
+if len(output_folders) < 2:
+    raise ValueError(
+        "Output path must contain at least two directories "
+        "to derive the database and table names."
+    )
+
+output_schema_name = output_folders[-2]
+output_table = output_folders[-1]
+
+for identifier in (output_schema_name, output_table):
+
+    if not re.fullmatch(
+        r"[A-Za-z_][A-Za-z0-9_]*",
+        identifier
+    ):
+        raise ValueError(
+            f"Invalid Spark catalog identifier: {identifier}"
+        )
+
+table_identifier = f"`{output_schema_name}`.`{output_table}`"
+
+table_name = f"{output_schema_name}.{output_table}"
+
+print(f"[INFO] Output path: {output_path}")
+print(f"[INFO] Database: {output_schema_name}")
+print(f"[INFO] Table: {output_table}")
+print(f"[INFO] Table identifier: {table_identifier}")
 
 
 # ============================================================
@@ -167,7 +222,8 @@ def validate_rows(df, label):
 
     if df.columns != expected_columns:
         raise ValueError(
-            f"{label} does not match the expected output schema."
+            f"{label} does not match the expected "
+            "output columns and ordering."
         )
 
     wrong_run = (
@@ -201,7 +257,9 @@ def validate_rows(df, label):
     ).first()
 
     if stats.rows == 0:
-        raise ValueError(f"{label} is empty.")
+        raise ValueError(
+            f"{label} is empty."
+        )
 
     if stats.known_ids != stats.rows:
         raise ValueError(
@@ -226,7 +284,7 @@ def validate_rows(df, label):
     return stats.rows
 
 
-expected_rows = validate_rows(
+expected_row_count = validate_rows(
     final_output_df,
     "Final recommendation dataset"
 )
@@ -237,11 +295,12 @@ expected_rows = validate_rows(
 ```markdown
 ## 14.2. Parquet persistence and external table registration
 
-Ensure that the target Spark database exists and validate the
-existing external table configuration.
+Ensure that the database derived from the output directory exists
+in the Spark catalog.
 
-Persist the recommendation dataset to ADLS using Parquet format
-and full snapshot replacement.
+Validate the existing external table configuration and persist the
+recommendation dataset to ADLS using Parquet format and full
+snapshot replacement.
 
 Create the external table if it does not exist, or refresh its
 metadata to reflect the newly published dataset.
@@ -254,27 +313,34 @@ metadata to reflect the newly published dataset.
 # DATABASE VALIDATION
 # ============================================================
 
-spark.sql(
-    f"CREATE DATABASE IF NOT EXISTS `{database}`"
-)
+if not spark.catalog.databaseExists(output_schema_name):
 
-print(f"[SUCCESS] Database available: {database}")
+    spark.sql(
+        f"CREATE DATABASE IF NOT EXISTS `{output_schema_name}`"
+    )
+
+    print(f"[SUCCESS] Database created: {output_schema_name}")
+
+else:
+
+    print(f"[INFO] Database already exists: {output_schema_name}")
 
 
 # ============================================================
 # EXTERNAL TABLE VALIDATION
 # ============================================================
 
-def check_table():
+def validate_external_table():
 
     details = spark.sql(
-        f"DESCRIBE TABLE EXTENDED {table_id}"
+        f"DESCRIBE TABLE EXTENDED {table_identifier}"
     ).collect()
 
     metadata = {}
     in_details = False
 
     for row in details:
+
         name = (row[0] or "").strip()
 
         if name.startswith("# Detailed Table Information"):
@@ -285,12 +351,12 @@ def check_table():
 
     if metadata.get("Type", "").upper() != "EXTERNAL":
         raise ValueError(
-            f"Expected an external table: {table_name}"
+            f"Expected an external table: {table_identifier}"
         )
 
     if metadata.get("Provider", "").lower() != "parquet":
         raise ValueError(
-            f"Expected a Parquet table: {table_name}"
+            f"Expected a Parquet table: {table_identifier}"
         )
 
     registered_location = metadata.get(
@@ -304,17 +370,21 @@ def check_table():
             f"found {registered_location}."
         )
 
-    if spark.table(table_id).dtypes != expected_types:
+    registered_types = spark.table(table_identifier).dtypes
+
+    if registered_types != expected_types:
         raise ValueError(
-            f"Schema mismatch detected for {table_name}."
+            f"Schema mismatch detected for {table_identifier}."
         )
 
 
 table_exists = spark.catalog.tableExists(table_name)
 
 if table_exists:
-    check_table()
-    print(f"[SUCCESS] Existing table validated: {table_name}")
+
+    validate_external_table()
+
+    print(f"[SUCCESS] Existing table validated: {table_identifier}")
 
 
 # ============================================================
@@ -334,30 +404,30 @@ write_df = (
     .parquet(output_path)
 )
 
-print(f"[SUCCESS] Parquet written to {output_path}")
+print(f"[SUCCESS] Recommendation dataset written to {output_path}")
 
 
 # ============================================================
-# CREATE OR REFRESH EXTERNAL TABLE
+# CREATE OR REFRESH TABLE
 # ============================================================
 
 if not table_exists:
 
     spark.sql(
         f"""
-        CREATE TABLE {table_id}
+        CREATE TABLE {table_identifier}
         USING PARQUET
         LOCATION '{output_path}'
         """
     )
 
-    print(f"[SUCCESS] External table created: {table_name}")
+    print(f"[SUCCESS] Created table: {table_identifier}")
 
 else:
 
     spark.catalog.refreshTable(table_name)
 
-    print(f"[SUCCESS] External table refreshed: {table_name}")
+    print(f"[SUCCESS] Refreshed table: {table_identifier}")
 ```
 
 # Cell 5 — Markdown
@@ -397,11 +467,11 @@ print("[SUCCESS] Parquet schema validated.")
 # EXTERNAL TABLE VALIDATION
 # ============================================================
 
-check_table()
+validate_external_table()
 
-written_df = spark.table(table_id)
+written_df = spark.table(table_identifier)
 
-written_rows = validate_rows(
+output_row_count = validate_rows(
     written_df,
     "Published recommendation dataset"
 )
@@ -413,14 +483,17 @@ print("[SUCCESS] External table validated.")
 # OUTPUT RECONCILIATION
 # ============================================================
 
-if written_rows != expected_rows:
+if output_row_count != expected_row_count:
     raise RuntimeError(
         f"Output reconciliation failed. "
-        f"Expected {expected_rows:,} records, "
-        f"found {written_rows:,} records."
+        f"Expected {expected_row_count:,} records, "
+        f"found {output_row_count:,} records."
     )
 
-print("[SUCCESS] Output reconciliation completed.")
+print(
+    f"[SUCCESS] Verified {output_table}: "
+    f"{output_row_count:,} rows with unique customer_id values."
+)
 
 
 # ============================================================
@@ -431,15 +504,15 @@ print("=" * 60)
 print("[SUCCESS] RECOMMENDATION OUTPUT VERIFIED")
 print("=" * 60)
 
-print(f"Database: {database}")
-print(f"External table: {table_name}")
+print(f"Database: {output_schema_name}")
+print(f"External table: {table_identifier}")
 print(f"ADLS location: {output_path}")
 print(f"Storage format: PARQUET")
 print(f"Model version: {MODEL_VERSION}")
 print(f"Batch ID: {BATCH_ID}")
 print(f"Execution timestamp: {RUN_TIMESTAMP_UTC}")
-print(f"Expected records: {expected_rows:,}")
-print(f"Published records: {written_rows:,}")
+print(f"Expected records: {expected_row_count:,}")
+print(f"Published records: {output_row_count:,}")
 print(f"Total columns: {len(written_df.columns)}")
 
 print("=" * 60)
@@ -467,14 +540,69 @@ if SHOW_SAMPLE:
 
 ---
 
-This leaves you with a much cleaner notebook structure.
+## What you can now remove from your existing notebook
 
-| Code cell | Responsibility | Modifies stored data |
+If these variables were only being used for output publication, you can remove their previous definitions:
+
+```python
+DDZ_DATABASE
+OUTPUT_TABLE
+FULL_OUTPUT_TABLE
+```
+
+They are now replaced by dynamically generated variables.
+
+| Previous variable | New variable | Source |
 |---|---|---|
-| **14.1** | Configuration and pre-write validation | No |
-| **14.2** | Database creation, Parquet persistence and table registration | Yes |
-| **14.3** | Post-write validation and inspection | No |
+| `DDZ_DATABASE` | `output_schema_name` | Second-to-last folder |
+| `OUTPUT_TABLE` | `output_table` | Last folder |
+| `FULL_OUTPUT_TABLE` | `table_identifier` | Combination of both |
+| `OUTPUT_ADLS_PATH` | `output_path` | Existing pipeline parameter |
 
-You can remove your previous `duplicate_customer_count` block since it's covered by `validate_rows()`.
+## Final Synapse architecture
 
-Remember to populate `INPUT_PATHS` if you want directory overlap protection. The second code cell performs a full overwrite without automatic rollback.
+```mermaid
+flowchart TD
+    A["Synapse Pipeline"] --> B["INPUT_ADLS_PATH"]
+    A --> C["MODEL_PATH"]
+    A --> D["OUTPUT_ADLS_PATH"]
+
+    B --> E["Recommendation Notebook"]
+    C --> E
+    E --> F["final_output_df"]
+
+    D --> G["Extract folder names"]
+    G --> H["output_schema_name"]
+    G --> I["output_table"]
+
+    H --> J["Spark Catalog"]
+    I --> J
+
+    F --> K["Write Parquet"]
+    D --> K
+    K --> L["ADLS output directory"]
+
+    J -.->|External table location| L
+
+    style A fill:#2563eb,color:#fff
+    style J fill:#9333ea,color:#fff
+    style L fill:#16803c,color:#fff
+```
+
+**One important thing before executing:** run the first Python cell independently and check the printed database and table names.
+
+If your actual output path ends in something like:
+
+```text
+.../DDZ_RECOMMENDATION/INACTIVE_CUSTOMERS/
+```
+
+The resulting table will be:
+
+```sql
+`DDZ_RECOMMENDATION`.`INACTIVE_CUSTOMERS`
+```
+
+If your output path only contains a single directory after the storage account, the validation will deliberately stop because there aren't enough folder names to derive both identifiers.
+
+The updated folder inference hasn't been tested against your actual ADLS structure. Once you confirm the inferred identifiers match your team's naming convention, you can proceed with the second Python cell, which performs the full overwrite.
