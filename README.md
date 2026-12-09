@@ -4,131 +4,487 @@
 * ✉️  You can contact me at [canutdominguez@gmail.com](mailto:canutdominguez@gmail.com)
 # Task: build a reusable V7 feature experiment notebook around our existing training pipeline
 
-Work directly in this repository. Inspect the original recommendation training notebooks, refactored V1/V6 feature builders, hypothesis_validation notebook and outputs before coding. Implement the notebook and reusable Python helpers, not just a plan. Use the attached sample helpers as a reference; adapt them to our real code. Do not claim a model improvement until actual validation runs support it.
 
-## Goal and boundaries
 
-I want to edit a small configuration cell to choose new feature groups or individual columns, then run baseline-versus-new-feature experiments and get comparison tables/charts automatically. New feature names start with `V7_`, with hypothesis metadata H1–H5. Use exactly the same model type and training stages as the existing pipeline. LambdaRank is a later, separate experiment; do not change objectives, negative sampling or eligibility during feature experiments.
+experiment_helpers.py
 
-First print a compact integration map: actual notebook/module, function/cell, purpose and adapter used for data loading, feature generation, feature-list assembly, negative sampling, split creation, preprocessing, tuning, model fitting, scoring and evaluation. Reuse those stages. Do not assume LightGBMClassifier versus Booster versus multiple product models: inspect the code. If a critical detail cannot be found, isolate the missing adapter, report exactly what is missing and do not invent it.
+"""Reference experiment harness; wire fit_fn to the EXISTING training stages.
 
-## Evidence guiding the experiments
+No production estimator, split, negative sampler, or baseline is silently chosen.
+The frames here are customer-candidate MODEL tables, not the 27M-row source.
+"""
+from __future__ import annotations
 
-- H1 supported: 57.3% of customers with >=2 policies have fewer recorded purchase dates; policy/date Spearman 0.615 in those customers. Bundles differ from repeated visits. Many dates are month-start records, so call them recorded dates, not proven shopping sessions.
-- H2 supported: new-only versus repeat-only median gap 1,158 versus 365 days. Product mix differs; channel barely differs. Last-occasion type is worth testing but not established as predictive.
-- H3 supported descriptively: age/channel product mix differences persist within years. Several segment features already exist. Avoid simply renaming existing features as new information.
-- H4 supported, including an aggregate predictive check: recent popularity beats lifetime popularity at every examined snapshot. This is NOT proof of incremental personalised-model improvement. Existing 90-day popularity may already capture it. Recent transition features and alternative windows are the main incremental candidates.
-- H5 partly supported for any/same-family acquisition, not supported for new-family under the specified rules. Group ordering changes; much of the contrast is new versus returning customers. Prioritise simple tenure/bundle ingredients, not a claim that a four-group classifier will improve the model.
-- Source is ~27.4M rows / 7.34GB, slim cache ~0.60GB. Keep full-source aggregation in existing DuckDB/Spark; load reduced model/feature tables into pandas. Avoid collecting full source or duplicating model frames across processes on a 32GB machine.
+from dataclasses import dataclass, field, asdict
+from pathlib import Path
+from typing import Callable, Any
+import hashlib
+import json
+import re
+import time
 
-## Immutable comparison contract
+import numpy as np
+import pandas as pd
 
-1. Extract and explicitly store `V1_FEATURES` and `V6_FEATURES` from existing feature selection code. A version tag is metadata, not a reliable prefix selector for old columns. Resolve whether V6 already includes V1. Create the exact separate V1 and V6 baselines; add V1+V6 union only if meaningful and requested. Never assume V6-only means dropping inherited V1 columns.
-2. Preserve each baseline's original preprocessing, objective, weights, tuning budget, parameters, early stopping and scoring. If V1 and V6 differ beyond features, compare each new experiment with its OWN matching baseline. Freeze baseline-selected hyperparameters for the first feature comparison. Later tune shortlisted sets with equal search budgets on training/internal validation only.
-3. Freeze row IDs, labels, candidate products, negative samples, query roster, split assignment and seeds once. Training negatives may be sampled exactly as before; evaluate on the full SAME eligible candidate list for all runs, never resampled negatives. Keys: `(snapshot, customer_id, product4)`; query: `(snapshot, customer_id)`.
-4. Use separate training/internal early-stop data and outer evaluation data. Fit imputers/encoders/learned transforms on training only. Never early-stop or tune on the final untouched test. Keep random seeds fixed across paired experiments; initial smoke run seed 42, then configurable seeds e.g. 42/43/44.
-5. Audit actual temporal ordering. Screenshots show 2024-01-01 and 2026-01-01 as train, 2025-01-01 as valid. Do NOT silently call that future validation. Reproduce as a labelled legacy benchmark if required, and separately define a forward-time evaluation whose training label windows end before evaluation starts. Report the actual plan and any split changes. Customers may recur across different snapshots; the same query must not appear in multiple split partitions.
-6. At snapshot S, derive features only from events `< S`. Labels are in `[S, S+90 days)`. A label window is evaluable only when its last day is at/before the confirmed cutoff. Current cutoff: 2026-10-31. ANN volumes after June 2026 may be incomplete: flag affected windows, report sensitivity or select unaffected windows. Never treat file extraction date as a completeness guarantee.
-7. Retain eligibility as configured in the existing pipeline; the hypothesis analysis used customers with a purchase in `[S-365,S)`. Do not generalise H5 to dormant customers without a separate evaluation. Candidate filtering, ownership exclusion, and product-family mapping remain unchanged.
-8. Labels and keys must never enter feature lists. Validate joins as many-to-one, assert no lost/duplicated candidate rows, fail on requested missing features, missing baselines, or conflicting names. Test boundary dates and invariance to added future events.
+KEY = ["snapshot", "customer_id", "product4"]
+QUERY = ["snapshot", "customer_id"]
+METRICS = ["recall@5", "ndcg@5", "hit_rate@5", "precision@5"]
 
-## Helper architecture: small and reusable
 
-Create `feature_builders.py`, `experiment_helpers.py`, `v7_feature_experiments.ipynb`, and a short README. Prefer functions plus a few dataclasses over an elaborate framework.
+@dataclass(frozen=True)
+class FeatureSpec:
+    name: str
+    version: str
+    hypotheses: tuple[str, ...] = ()
+    grain: str = "customer_snapshot"
+    definition: str = ""
+    missing_policy: str = "keep NaN; fit preprocessing on training only"
+    existing_equivalent: str = ""
 
-- `FeatureSpec`: physical column, version, hypothesis tags, grain, definition, history window, missing policy, existing equivalent, builder version. Tags may overlap. Store a shared feature once.
-- `FeatureRegistry`: explicit baseline lists; add/register; resolve tag sets and individual include/drop lists; display inventory. Unknown tags/columns and accidental duplicate experiment sets must fail. If repo already has V7-prefixed features, preserve them and distinguish new work with namespace/build version (e.g. `V7_EXP_H1_...`) rather than overwrite.
-- `FeatureContext` / cached build functions: source reference, snapshot, query/candidate keys and config. Build requested blocks once per snapshot and reuse across experiments/seeds. Cache key includes source fingerprint, cutoff, snapshot, parameters, mapping version and feature code hash. Existing cache metadata must match; no stale cache reuse.
-- `ExperimentSpec`: name, baseline, add_tags, add_features, drop_features; optional explicit ablation/replacement description. No model-changing config in first-round group experiments.
-- `TrainingAdapter`: wraps EXISTING preparation/tuning/training/scoring stages. Accepts selected columns, baseline name, split, seed, output path. Evaluation labels must not reach training. Fresh model each run. Returns prediction scores, native model handles/save paths, selected iteration, fit times, gain/split importance and native metrics. Handle multiple models/folds without incorrectly calling a single Booster API on an ensemble.
-- `ExperimentRunner`: resolve feature columns; validate data contract; execute baseline and configured experiments over frozen folds/seeds; retain status/error per run and fail visibly; save outputs incrementally. Default sequential execution. Optional bounded parallelism only when estimated memory fits; limit per-model threads to avoid CPU oversubscription. “Parallel groups” means independent ablation comparisons, not mandatory simultaneous jobs.
-- `ExperimentReport`: results, matched baseline deltas, per-query metrics, segment tables, feature/group importances, diagnostic tables, plots and a cautious keep/inconclusive/drop-candidate summary. Make it usable from other notebooks.
 
-## V7 feature definitions and tags
+class FeatureRegistry:
+    def __init__(self):
+        self.specs: dict[str, FeatureSpec] = {}
+        self.baselines: dict[str, tuple[str, ...]] = {}
 
-Register all candidates, but activate only non-duplicate ones after checking the existing feature inventory. These are candidate inputs, called FEATURES; Recall@5/NDCG@5 are evaluation METRICS.
+    def add(self, spec: FeatureSpec):
+        if spec.name in self.specs:
+            raise ValueError(f"Already registered: {spec.name}")
+        if spec.version == "V7" and not spec.name.startswith("V7_"):
+            raise ValueError("New features must start with V7_")
+        forbidden = set(KEY + ["y", "score", "label_family", "outcome", "split"])
+        if spec.name in forbidden:
+            raise ValueError(f"Metadata/target cannot be a feature: {spec.name}")
+        self.specs[spec.name] = spec
+        return self
 
-### H1 — customer × snapshot, pre-S history
+    def baseline(self, name: str, columns: list[str]):
+        if name in self.baselines or not columns or len(columns) != len(set(columns)):
+            raise ValueError("Baseline must be new, nonempty and duplicate-free")
+        for col in columns:
+            if col not in self.specs:
+                self.add(FeatureSpec(col, "existing", definition="Original pipeline feature"))
+            if self.specs[col].version == "V7":
+                raise ValueError("Baseline cannot contain new V7 features")
+        self.baselines[name] = tuple(columns)
+        return self
 
-- `V7_H1_n_purchase_dates`: distinct valid recorded purchase dates.
-- `V7_H1_policies_per_purchase_date`: policy count / date count.
-- `V7_H1_multi_policy_date_share`: dates with >=2 policies / all dates.
-- `V7_H1_same_product_multi_date_share`: dates with >=2 policies and exactly one product4 / all dates.
-- `V7_H1_multi_product_date_share`: dates with >=2 product4 / all dates.
-- `V7_H1_single_date_bundle_flag`: exactly one recorded date and >=2 policies. Tags H1 AND H5; one physical column.
-- Never use export-time `NB_POLICIES_HELD`. Compute counts before S. Label source date precision limitation.
+    def tagged(self, *tags: str) -> list[str]:
+        allowed = {h for s in self.specs.values() for h in s.hypotheses}
+        if set(tags) - allowed:
+            raise ValueError(f"Unknown hypothesis tags: {set(tags) - allowed}")
+        return [n for n, s in self.specs.items()
+                if s.version == "V7" and set(tags).intersection(s.hypotheses)]
 
-### H2 — customer × snapshot, first acquisition determined from pre-S history
+    def resolve(self, experiment: "ExperimentSpec") -> list[str]:
+        if experiment.baseline not in self.baselines:
+            raise ValueError(f"Unknown baseline: {experiment.baseline}")
+        names = list(self.baselines[experiment.baseline])
+        names += self.tagged(*experiment.add_tags) + list(experiment.add_features)
+        if set(experiment.add_features) - self.specs.keys():
+            raise ValueError("An explicitly requested feature is not registered")
+        if set(experiment.drop_features) - set(names):
+            raise ValueError("Cannot drop a feature absent from this experiment")
+        result = list(dict.fromkeys(n for n in names if n not in experiment.drop_features))
+        if not result:
+            raise ValueError("Empty feature set")
+        return result
 
-- `V7_H2_last_occasion_type`: first observed date, new-only, repeat-only, mixed. A product is new on its first observed customer-product4 date. Multiple same-product policies on that first date are all new; repeat means acquired on an EARLIER date. No arbitrary within-date ordering.
-- `V7_H2_days_since_last_new_product`: S minus latest customer-product4 first acquisition before S. Different from days since ANY policy purchase.
-- `V7_H2_new_only_date_share`, `...repeat_only_date_share`, `...mixed_date_share`: proportions of occasions AFTER the customer's first observed date. Preserve missing when no later occasions; do not invent a zero-rate history.
-- Optional counts corresponding to those shares; do not add all redundant counts blindly. Explicitly compare last-occasion type against tenure/recency before claiming new signal.
+    def table(self):
+        return pd.DataFrame([asdict(s) for s in self.specs.values()])
 
-### H3 — candidate × customer × snapshot
 
-- `V7_H3_age_product_share_90d`, `...channel_product_share_90d`, `...age_channel_product_share_90d`: candidate product4's policy share among segment buyers in `[S-90,S)`. Use customer age at S for lookup, historical age at each event for historical counts. Age from validated owner DOB, not export-time age. Record which age definition the original pipeline used.
-- Smooth sparse segments towards pre-S global product share: `(segment_product_count + alpha*global_share)/(segment_count+alpha)`, configurable alpha fixed/tuned inside training only. Include support counts if needed; use a documented fallback for unseen segments.
-- `V7_H3_channel_missing_flag`: raw CHANNEL missing; do not silently hide missingness through cnl_a fallback. Deterministic selection of customer channel from pre-S history; resolve conflicting channels on the last date explicitly.
-- These overlap existing V7 segment-mix features. Treat window changes/smoothing/missingness as replacements when equivalent columns exist; compare additive and replacement experiments separately.
+@dataclass(frozen=True)
+class ExperimentSpec:
+    name: str
+    baseline: str
+    add_tags: tuple[str, ...] = ()
+    add_features: tuple[str, ...] = ()
+    drop_features: tuple[str, ...] = ()
 
-### H4 — candidate × customer × snapshot, prioritise transition recency
 
-- Existing popularity_90d and historical popularity stay in the baseline exactly as they are.
-- `V7_H4_recent_transition_conf_max`, `...mean`, `...support_max`, `...missing_flag`: for each product A owned before S and candidate B, count distinct customers where first_A < first_B and first_B is in `[S-1095,S)`. Confidence uses count / distinct owners of A before S, matching the hypothesis notebook. Aggregate over customer's owned A. Record support and apply a configurable support threshold. These are scores, not calibrated probabilities.
-- Optional time-decay replacement: weight first_B events by age with a fixed/tuned half-life, estimated only before S. Do not claim the numerator-only window makes a fixed-horizon transition probability.
-- `V7_H4_sales_velocity_ratio`: daily sales rate in last 90 days versus preceding 275 days, with documented smoothing. First check whether family momentum/product momentum already duplicates this.
-- No recorded recent sales does not establish discontinuation. A feature constant under the existing candidate filter adds nothing; report it and exclude explicitly rather than changing candidates.
-- Do not materialise all product-pair/customer Cartesian combinations; use cached first-acquisition tables and restrict joins to observed pairs/candidates.
+def make_experiments(baselines=("V1", "V6"), groups=("H1", "H2", "H3", "H4", "H5")):
 
-### H5 — customer × snapshot, exploratory
 
-- Reuse shared `V7_H1_single_date_bundle_flag` with H5 tag.
-- `V7_H5_tenure_days`: days since first OBSERVED purchase; `V7_H5_new_customer_365d_flag`: first observed purchase in `[S-365,S)`. Skip exact baseline equivalents.
-- Optional `V7_H5_behaviour_group` using the four notebook definitions, disabled initially. Test its incremental value AFTER simple tenure, bundle and H2 inputs. H5 is not an independent clean confirmation of H1/H2.
+feature_builders.py
 
-## Notebook organisation
+"""Small-data reference implementations of V7 blocks.
 
-1. Imports and ONE editable config cell: paths, verified baseline manifests, snapshots/splits, seeds, selected groups, explicit features to include/drop, cache/report paths, support/smoothing, max_parallel_runs=1.
-2. Integration audit + feature inventory. Show exact baseline membership and proposed feature overlap before building.
-3. Load/build frozen queries, candidates, labels and training negatives through existing pipeline functions. Validate the split/cutoff plan; fingerprint inputs.
-4. Build/cache V7 blocks only for selected experiments, one snapshot at a time. Merge safely. Show training-only missingness, cardinality, constants, exact duplicates and sampled high correlations vs baseline. Correlation/importance alone is NOT a reason to keep/drop a feature.
-5. Display resolved experiment feature sets and deltas. Initial matrix: V1 baseline, V6 baseline; each baseline + H1, +H2, +H3, +H4, +H5. Allow a smaller selected matrix for quick runs. After individual screening, add H1+H4 etc, and all-minus-one-group ablations for promising combinations. No automatic exhaustive power set.
-6. Run; show progress including experiment, split, seed, runtime and errors. Persist models/configs/results, with no overwrites of existing run directories. Resume only with matching manifests.
-7. Tables/charts and plain-English interpretation; reusable imports should allow identical experiments from another notebook.
+For the full 27M-row source, port these aggregations to the existing DuckDB/Spark
+workflow and cache reduced blocks in Parquet. Do not load the whole source into
+pandas or create a full customer x historical product Cartesian product.
 
-Desired configuration interface (adapt names to our repository):
+Input events: customer_id, policy_id, purchase_date, product4, product2,
+age_band, channel. age_band is at that event; channel is the recorded CHANNEL.
+Input customer_context: snapshot, customer_id, age_band, channel at S, computed
+only from history before S (age from validated DOB). Input candidates has KEY.
+"""
+from __future__ import annotations
+import numpy as np
+import pandas as pd
+from experiment_helpers import FeatureSpec, KEY, QUERY
 
-```python
-BASELINES = {"V1": V1_FEATURES, "V6": V6_FEATURES}  # verified exact sets
-EXPERIMENTS = make_experiments(baselines=("V1", "V6"), groups=("H1", "H4"))
-EXPERIMENTS += [
-    ExperimentSpec("V6_H1_H4", "V6", add_tags=("H1", "H4")),
-    ExperimentSpec("V6_last_new_only", "V6",
-                   add_features=("V7_H2_days_since_last_new_product",)),
-]
-report = runner.run(EXPERIMENTS, frozen_splits)
-display(report.results)
-display(report.by_segment("tenure_band"))
-report.plot()
-```
 
-## Evaluation and interpretation
+DEFINITIONS = {
+ "V7_H1_n_purchase_dates": (("H1",), "Number of distinct recorded purchase dates before S"),
+ "V7_H1_policies_per_purchase_date": (("H1",), "Policy count / distinct recorded dates before S"),
+ "V7_H1_multi_policy_date_share": (("H1",), "Fraction of recorded dates with >=2 policies"),
+ "V7_H1_same_product_multi_date_share": (("H1",), "Fraction of dates with >=2 policies and exactly one product4"),
+ "V7_H1_multi_product_date_share": (("H1",), "Fraction of dates with >=2 distinct product4"),
+ "V7_H1_single_date_bundle_flag": (("H1", "H5"), "Exactly one date and >=2 policies; shared physical feature"),
+ "V7_H2_last_occasion_type": (("H2",), "0 first date, 1 new-only, 2 repeat-only, 3 mixed; -1 no history"),
+ "V7_H2_days_since_last_new_product": (("H2",), "S minus latest first-observed product4 acquisition date"),
+ "V7_H2_new_only_date_share": (("H2",), "New-only dates / dates AFTER customer's first observed date"),
+ "V7_H2_repeat_only_date_share": (("H2",), "Repeat-only dates / dates AFTER customer's first observed date"),
+ "V7_H2_mixed_date_share": (("H2",), "Mixed dates / dates AFTER customer's first observed date"),
+ "V7_H3_age_product_share_90d": (("H3",), "Smoothed recent product4 policy share within age band"),
+ "V7_H3_channel_product_share_90d": (("H3",), "Smoothed recent product4 policy share within recorded channel"),
+ "V7_H3_age_channel_product_share_90d": (("H3",), "Smoothed recent product4 policy share within age x channel"),
+ "V7_H3_channel_missing_flag": (("H3",), "Recorded customer CHANNEL unavailable before S"),
+ "V7_H4_recent_transition_conf_max": (("H4",), "Max confidence of owned A -> candidate B; B first acquired in [S-1095,S)"),
+ "V7_H4_recent_transition_conf_mean": (("H4",), "Mean confidence across supported owned A -> candidate B pairs"),
+ "V7_H4_recent_transition_support_max": (("H4",), "Largest recent distinct-customer count among supported owned A -> B pairs"),
+ "V7_H4_recent_transition_missing_flag": (("H4",), "No owned A -> candidate B pair meets recent support threshold"),
+ "V7_H4_sales_velocity_ratio": (("H4",), "Smoothed daily policy rate in last 90d / rate in preceding 275d"),
+ "V7_H5_tenure_days": (("H5",), "S minus first observed purchase date; observed tenure, not true lifetime"),
+ "V7_H5_new_customer_365d_flag": (("H5",), "First observed purchase in [S-365,S)"),
+}
 
-Preserve original pipeline metrics with their original names/definitions. Add clearly labelled common comparison metrics if needed:
 
-- Primary Recall@5 and NDCG@5; secondary HitRate@5 and Precision@5. Same ranking and candidate universe for every experiment. Tie-break deterministically by product ID.
-- Explicit denominators: for each outcome, macro Recall/NDCG/Hit over queries with >=1 relevant candidate; zero-positive queries reported separately, not silently dropped. Precision over all eligible queries with denominator 5, even if fewer than five candidates. Include query count, positive-query count, empty/short-candidate count, positives inside/outside candidates and candidate recall ceiling. If existing definitions differ, show BOTH labelled definitions.
-- Compute any, same-family and new-family outcomes on the SAME full top-five list. Do not filter candidates by future outcome or rerank families separately. Family known before S determines classification. A query can contribute to both outcome types.
-- Slice by snapshot, pre-S tenure/recency, age/channel, and behaviour group where useful; show denominators and flag small cells. Report pooled results without hiding poor periods.
-- Absolute metric difference, percentage-point difference where appropriate, and relative lift % versus matching baseline/fold/seed. If baseline=0, relative lift undefined, not infinity.
-- Paired customer-cluster bootstrap for shortlisted runs; preserve repeated snapshots of the same customer within a cluster. State whether estimand is customer-weighted or query-weighted and match the reported point estimate. Seeds/folds dispersion is separate from this CI. Many experiments on one validation set need an untouched final holdout confirmation.
-- Gain importance = total reduction in training objective at splits using a feature; split importance = split count. Both can be misleading with correlated features. Extract correct model feature order and best iteration; show raw gain and within-model gain share. Never interpret gain share as validation lift. Aggregate by primary ownership group to avoid double-counting shared tags; list overlapping tags separately. For multiple models show model/fold-level values and transparent normalisation.
-- Optional group permutation on held-out candidates for shortlisted experiments, preserving feature grain (customer features permuted as blocks across customers within snapshot, not independent candidate rows); expensive, off by default. Retrained group ablation is the main incremental-value check.
-- Table outputs: feature_inventory, resolved_experiments, feature_quality, duplicate_features, correlations, run_details, metrics_by_run, matched_deltas, metrics_by_segment, importance_by_feature, importance_by_group, shortlisted_bootstrap, failures, manifests.
-- Charts: Recall@5 and NDCG@5 comparison bars, delta-vs-baseline bars with bootstrap CIs when available, metric vs snapshot lines, top-20 gain shares, group gain shares, outcome/segment delta heatmap. Clearly distinguish seed variation from bootstrap intervals.
-- Save CSV/Parquet plus PNGs locally under the approved project output directory. Keep customer-level predictions/keys in the approved work environment. Use JSON config manifests with feature lists, data fingerprints, windows, split plan, seeds, parameters, package versions and code revision. Use safe model persistence appropriate to the existing pipeline.
+def register_v7(registry):
+    for name, (tags, definition) in DEFINITIONS.items():
+        registry.add(FeatureSpec(name, "V7", tags,
+            "candidate_snapshot" if tags[0] in ("H3", "H4") else "customer_snapshot",
+            definition, existing_equivalent="Audit original V1/V6/V7 inventory before enabling"))
+    return registry
 
-## Definition of done
 
-The notebook is runnable top-to-bottom after setting real paths/config, imports helpers from other notebooks, recreates both baselines, and lets me add an experiment by editing a few config lines. Run meaningful tests for date boundaries, future-event invariance, same-date repeats, key uniqueness, join row preservation, exact feature selection, family evaluation on unfiltered rankings, known ranking examples, matched baseline deltas and cache invalidation. Run a small smoke test with the real adapter before expensive training if data is available. Otherwise run synthetic tests and clearly state what was not run. Report actual paths changed, baseline mapping, tests passed and any unresolved integration limitation.
+def history_before(events, snapshot):
+    if events.policy_id.isna().any() or events.policy_id.duplicated().any():
+        raise ValueError("Unique non-null policy IDs required; resolve source duplicates explicitly")
+    h = events.copy()
+    h["purchase_date"] = pd.to_datetime(h.purchase_date, errors="raise")
+    h = h[h.purchase_date.lt(pd.Timestamp(snapshot))].copy()
+    if h[["customer_id", "product4", "purchase_date"]].isna().any().any():
+        raise ValueError("Normalize/filter invalid history according to the existing pipeline first")
+    return h
+
+
+def build_customer_features(events, snapshot, customer_ids):
+    """One row per requested customer at S; builds H1/H2/H5 once."""
+    s = pd.Timestamp(snapshot)
+    h = history_before(events, s)
+    first = h.groupby(["customer_id", "product4"]).purchase_date.transform("min")
+    h["_new"] = h.purchase_date.eq(first)
+    occ = h.groupby(["customer_id", "purchase_date"]).agg(
+        n_policies=("policy_id", "size"), n_products=("product4", "nunique"),
+        any_new=("_new", "any"), all_new=("_new", "all")).reset_index()
+    first_date = occ.groupby("customer_id").purchase_date.transform("min")
+    occ["type"] = np.select([occ.purchase_date.eq(first_date), occ.all_new, ~occ.any_new], [0, 1, 2], default=3)
+    occ["multi"] = occ.n_policies.ge(2)
+    occ["same_product_multi"] = occ.multi & occ.n_products.eq(1)
+    occ["multi_product"] = occ.n_products.ge(2)
+    agg = occ.groupby("customer_id").agg(n_dates=("purchase_date", "size"),
+        n_policies=("n_policies", "sum"), first_date=("purchase_date", "min"),
+        multi_share=("multi", "mean"), same_share=("same_product_multi", "mean"),
+        different_share=("multi_product", "mean"))
+    latest = occ.sort_values("purchase_date").drop_duplicates("customer_id", keep="last").set_index("customer_id")
+    new_date = h[h._new].groupby("customer_id").purchase_date.max()
+    later = occ[occ.type.ne(0)]
+    counts = pd.crosstab(later.customer_id, later.type).reindex(columns=[1, 2, 3], fill_value=0)
+    shares = counts.div(counts.sum(axis=1), axis=0)
+    out = pd.DataFrame(index=pd.Index(list(customer_ids), name="customer_id"))
+    if out.index.has_duplicates or out.index.isna().any():
+        raise ValueError("Customer roster must be unique, non-null")
+    out["V7_H1_n_purchase_dates"] = agg.n_dates.reindex(out.index).fillna(0)
+    out["V7_H1_policies_per_purchase_date"] = agg.n_policies / agg.n_dates
+    out["V7_H1_multi_policy_date_share"] = agg.multi_share
+    out["V7_H1_same_product_multi_date_share"] = agg.same_share
+    out["V7_H1_multi_product_date_share"] = agg.different_share
+    out["V7_H1_single_date_bundle_flag"] = (agg.n_dates.eq(1) & agg.n_policies.ge(2)).reindex(out.index, fill_value=False).astype(int)
+    out["V7_H2_last_occasion_type"] = latest.type.reindex(out.index).fillna(-1).astype(int)
+    out["V7_H2_days_since_last_new_product"] = (s - new_date).dt.days
+
+
+
+
+v7_feature_experiments.ipynb
+
+{
+  "cells": [
+    {
+      "cell_type": "markdown",
+      "metadata": {},
+      "source": [
+        "# V7 feature experiments \u2014 integration template\n",
+        "\n",
+        "Use **AGENT_PROMPT.md** to connect this template to the actual V1/V6 training notebooks.\n",
+        "The helpers are executable samples; the production adapter/data wiring below are deliberately explicit.\n",
+        "Do not treat synthetic smoke-test outcomes as model findings.\n"
+      ],
+      "id": "v7-cell-00"
+    },
+    {
+      "cell_type": "code",
+      "metadata": {},
+      "execution_count": null,
+      "outputs": [],
+      "source": [
+        "from pathlib import Path\n",
+        "from datetime import datetime, timezone\n",
+        "import pandas as pd\n",
+        "from experiment_helpers import (\n",
+        "    FeatureRegistry, ExperimentSpec, ModelSplit, FittedModel,\n",
+        "    ExperimentRunner, make_experiments, lightgbm_result,\n",
+        "    feature_diagnostics, paired_customer_bootstrap,\n",
+        ")\n",
+        "from feature_builders import register_v7\n"
+      ],
+      "id": "v7-cell-01"
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {},
+      "source": [
+        "## 1. Editable configuration\n",
+        "\n",
+        "Replace the empty baseline lists using the original feature-selection code. V6 may already include V1.\n",
+        "Start with one seed; add paired seeds after the smoke run. Independent experiments run sequentially by default.\n"
+      ],
+      "id": "v7-cell-02"
+    },
+    {
+      "cell_type": "code",
+      "metadata": {},
+      "execution_count": null,
+      "outputs": [],
+      "source": [
+        "RUN_EXPERIMENTS = False\n",
+        "V1_FEATURES = []  # Required: exact original V1 list\n",
+        "V6_FEATURES = []  # Required: exact original V6 list (including inherited features)\n",
+        "SELECTED_GROUPS = (\"H1\", \"H4\")\n",
+        "SEEDS = (42,)\n",
+        "OUTPUT_DIR = Path(\"experiment_outputs\") / datetime.now(timezone.utc).strftime(\"v7_%Y%m%dT%H%M%S_%f\")\n",
+        "\n",
+        "EXPERIMENTS = make_experiments(baselines=(\"V1\", \"V6\"), groups=SELECTED_GROUPS)\n",
+        "EXPERIMENTS += [\n",
+        "    ExperimentSpec(\"V6_H1_H4\", \"V6\", add_tags=(\"H1\", \"H4\")),\n",
+        "    ExperimentSpec(\"V6_last_new_only\", \"V6\",\n",
+        "                   add_features=(\"V7_H2_days_since_last_new_product\",)),\n",
+        "]\n",
+        "# To test a replacement, specify add_features=(...) AND drop_features=(\"real_old_column\",).\n",
+        "# Keep the exact baseline experiment in the plan.\n"
+      ],
+      "id": "v7-cell-03"
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {},
+      "source": [
+        "## 2. Connect data and feature generation\n",
+        "\n",
+        "Return ModelSplit objects with frozen train, internal early-stop and outer evaluation frames.\n",
+        "Each frame contains snapshot/customer_id/product4, selected features and y.\n",
+        "Evaluation also contains label_family (same_family/new_family for positives, none otherwise).\n",
+        "Queries contains ALL eligible snapshot/customer_id pairs, including no-candidate queries,\n",
+        "and optional pre-snapshot segment fields such as tenure_band/age_band/channel.\n",
+        "\n",
+        "Build selected feature blocks once per snapshot, cache reduced Parquet, and join safely.\n",
+        "Use feature_builders.py as the small-data specification; port aggregation to the existing\n",
+        "DuckDB/Spark workflow. NEVER collect the full 27M-row policy source into pandas here.\n",
+        "Verify forward-time label windows: the supplied legacy snapshot roles need auditing.\n"
+      ],
+      "id": "v7-cell-04"
+    },
+    {
+      "cell_type": "code",
+      "metadata": {},
+      "execution_count": null,
+      "outputs": [],
+      "source": [
+        "def load_frozen_splits(selected_columns):\n",
+        "    # Agent integration point: wrap existing data preparation, negative sampling,\n",
+        "    # temporal splits and reduced feature-block joins. Return list[ModelSplit].\n",
+        "    # Record data/version/cutoff/candidate/negative/split rules in each manifest.\n",
+        "    raise NotImplementedError(\"Connect the original pipeline data and cached V7 builders\")\n"
+      ],
+      "id": "v7-cell-05"
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {},
+      "source": [
+        "## 3. Connect original training stages\n",
+        "\n",
+        "Fit only on train/internal early-stop. Keep the existing tuning, model objective,\n",
+        "weights, preprocessing and seed policy, with frozen baseline-selected parameters.\n",
+        "The callback gets no outer evaluation data. Persist the native trained model in run_dir.\n",
+        "For fitted pipelines, predict_scores must include the train-fitted preprocessing.\n"
+      ],
+      "id": "v7-cell-06"
+    },
+    {
+      "cell_type": "code",
+      "metadata": {},
+      "execution_count": null,
+      "outputs": [],
+      "source": [
+        "def fit_existing_pipeline(train, early_stop, columns, seed, run_dir, *, baseline_name):\n",
+        "    # Agent: call the actual existing training functions, with exactly columns.\n",
+        "    # For a single Booster on already-prepared features, the return can be:\n",
+        "    #     model = existing_training_stages(...)\n",
+        "    #     model.save_model(str(run_dir / \"model.txt\"))\n",
+        "    #     return lightgbm_result(model)\n",
+        "    # For multiple models/folds, provide the same scoring aggregation as production\n",
+        "    # and explicit per-model/normalised importance; do not invent an estimator.\n",
+        "    raise NotImplementedError(\"Connect existing V1/V6 training and scoring stages\")\n"
+      ],
+      "id": "v7-cell-07"
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {},
+      "source": [
+        "## 4. Inventory and resolved experiment sets\n",
+        "\n",
+        "Features shared by H1 and H5 appear once. Audit equivalence with existing features before\n",
+        "activating groups. The registry refuses unknown names and duplicate experiment sets.\n"
+      ],
+      "id": "v7-cell-08"
+    },
+    {
+      "cell_type": "code",
+      "metadata": {},
+      "execution_count": null,
+      "outputs": [],
+      "source": [
+        "if RUN_EXPERIMENTS:\n",
+        "    registry = FeatureRegistry().baseline(\"V1\", V1_FEATURES).baseline(\"V6\", V6_FEATURES)\n",
+        "    register_v7(registry)\n",
+        "    display(registry.table())\n",
+        "    resolved = {e.name: registry.resolve(e) for e in EXPERIMENTS}\n",
+        "    display(pd.DataFrame([\n",
+        "        {\"experiment\": e.name, \"baseline\": e.baseline,\n",
+        "         \"n_features\": len(resolved[e.name]), \"features\": resolved[e.name]}\n",
+        "        for e in EXPERIMENTS\n",
+        "    ]))\n",
+        "    selected_columns = list(dict.fromkeys(c for cols in resolved.values() for c in cols))\n",
+        "    frozen_splits = load_frozen_splits(selected_columns)\n",
+        "else:\n",
+        "    print(\"Template ready: connect the three integration areas before setting RUN_EXPERIMENTS=True.\")\n"
+      ],
+      "id": "v7-cell-09"
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {},
+      "source": [
+        "## 5. Training-only feature diagnostics\n",
+        "\n",
+        "Missingness, constants and correlations help spot mistakes/redundancy. They do not prove\n",
+        "whether a feature helps validation ranking. Also audit exact equivalence in the full implementation.\n"
+      ],
+      "id": "v7-cell-10"
+    },
+    {
+      "cell_type": "code",
+      "metadata": {},
+      "execution_count": null,
+      "outputs": [],
+      "source": [
+        "if RUN_EXPERIMENTS:\n",
+        "    for split in frozen_splits:\n",
+        "        quality, correlations = feature_diagnostics(split.train, selected_columns)\n",
+        "        display(quality)\n",
+        "        display(correlations)\n"
+      ],
+      "id": "v7-cell-11"
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {},
+      "source": [
+        "## 6. Run independent group comparisons\n",
+        "\n",
+        "The sample runner saves manifests, per-query results, gain/split importance where supported,\n",
+        "run times and result tables. Fresh output directory required. Full production cache/resume\n",
+        "and native metrics are specified in AGENT_PROMPT.md.\n"
+      ],
+      "id": "v7-cell-12"
+    },
+    {
+      "cell_type": "code",
+      "metadata": {},
+      "execution_count": null,
+      "outputs": [],
+      "source": [
+        "if RUN_EXPERIMENTS:\n",
+        "    runner = ExperimentRunner(registry, fit_existing_pipeline, OUTPUT_DIR, seeds=SEEDS)\n",
+        "    report = runner.run(EXPERIMENTS, frozen_splits)\n",
+        "    display(report.results)\n",
+        "    display(report.runs)\n",
+        "    display(report.feature_group_importance())\n",
+        "    report.plot()\n"
+      ],
+      "id": "v7-cell-13"
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {},
+      "source": [
+        "## 7. Segment and paired uncertainty checks\n",
+        "\n",
+        "Same-family/new-family metrics already appear in report.results. Their recommendation lists\n",
+        "are unchanged. For bootstrap, select the intended evaluation split first. The sample CI uses\n",
+        "equal customer weighting after averaging repeated snapshots/seeds for that customer.\n"
+      ],
+      "id": "v7-cell-14"
+    },
+    {
+      "cell_type": "code",
+      "metadata": {},
+      "execution_count": null,
+      "outputs": [],
+      "source": [
+        "if RUN_EXPERIMENTS:\n",
+        "    if \"tenure_band\" in report.query_metrics:\n",
+        "        display(report.by_segment(\"tenure_band\"))\n",
+        "    evaluation_scope = report.query_metrics[\n",
+        "        report.query_metrics[\"split\"].eq(frozen_splits[0].name)\n",
+        "    ]\n",
+        "    ci = paired_customer_bootstrap(\n",
+        "        evaluation_scope, \"V6_plus_H1\", \"V6_baseline\",\n",
+        "        metric=\"ndcg@5\", outcome=\"any\", n_boot=1000,\n",
+        "    )\n",
+        "    display(pd.DataFrame([ci]))\n"
+      ],
+      "id": "v7-cell-15"
+    },
+    {
+      "cell_type": "markdown",
+      "metadata": {},
+      "source": [
+        "## Decision\n",
+        "\n",
+        "Compare paired Recall@5/NDCG@5 changes, consistency across time/seeds, segment regressions,\n",
+        "and cost. Training gain alone is not a keep decision. Screen groups individually, then test\n",
+        "promising combinations and leave-one-group-out ablations. Confirm the selected configuration\n",
+        "on an untouched forward-time holdout. Keep same-family and new-family conclusions separate.\n"
+      ],
+      "id": "v7-cell-16"
+    }
+  ],
+  "metadata": {
+    "kernelspec": {
+      "display_name": "Python 3",
+      "language": "python",
+      "name": "python3"
+    },
+    "language_info": {
+      "name": "python",
+      "version": "3"
+    }
+  },
+  "nbformat": 4,
+  "nbformat_minor": 5
+}
