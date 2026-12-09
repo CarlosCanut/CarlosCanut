@@ -1,13 +1,3 @@
-
-* 🌍  Valencia, Spain
-* 🖥️  LinkedIn [Carlos Canut](http://www.linkedin.com/in/carlos-canut-06b322181)
-* ✉️  You can contact me at [canutdominguez@gmail.com](mailto:canutdominguez@gmail.com)
-# Task: build a reusable V7 feature experiment notebook around our existing training pipeline
-
-
-
-experiment_helpers.py
-
 """Reference experiment harness; wire fit_fn to the EXISTING training stages.
 
 No production estimator, split, negative sampler, or baseline is silently chosen.
@@ -104,387 +94,331 @@ class ExperimentSpec:
 
 
 def make_experiments(baselines=("V1", "V6"), groups=("H1", "H2", "H3", "H4", "H5")):
+    result = []
+    for baseline in baselines:
+        result.append(ExperimentSpec(f"{baseline}_baseline", baseline))
+        result.extend(ExperimentSpec(f"{baseline}_plus_{g}", baseline, (g,)) for g in groups)
+    return result
 
 
-feature_builders.py
-
-"""Small-data reference implementations of V7 blocks.
-
-For the full 27M-row source, port these aggregations to the existing DuckDB/Spark
-workflow and cache reduced blocks in Parquet. Do not load the whole source into
-pandas or create a full customer x historical product Cartesian product.
-
-Input events: customer_id, policy_id, purchase_date, product4, product2,
-age_band, channel. age_band is at that event; channel is the recorded CHANNEL.
-Input customer_context: snapshot, customer_id, age_band, channel at S, computed
-only from history before S (age from validated DOB). Input candidates has KEY.
-"""
-from __future__ import annotations
-import numpy as np
-import pandas as pd
-from experiment_helpers import FeatureSpec, KEY, QUERY
+@dataclass
+class ModelSplit:
+    name: str
+    train: pd.DataFrame
+    early_stop: pd.DataFrame
+    evaluation: pd.DataFrame
+    queries: pd.DataFrame
+    manifest: dict[str, Any]
+    # Train/early_stop/evaluation contain KEY + features + y. Evaluation also
+    # has label_family: same_family, new_family for y=1; none for negatives.
+    # queries contains ALL eligible query keys, including zero-candidate queries.
+    # Optional segment columns go here, using ONLY information before snapshot.
+    # manifest records data version, snapshots, label horizon, cutoff, fixed
+    # candidate/negative policy, original params, preprocessing and split rules.
 
 
-DEFINITIONS = {
- "V7_H1_n_purchase_dates": (("H1",), "Number of distinct recorded purchase dates before S"),
- "V7_H1_policies_per_purchase_date": (("H1",), "Policy count / distinct recorded dates before S"),
- "V7_H1_multi_policy_date_share": (("H1",), "Fraction of recorded dates with >=2 policies"),
- "V7_H1_same_product_multi_date_share": (("H1",), "Fraction of dates with >=2 policies and exactly one product4"),
- "V7_H1_multi_product_date_share": (("H1",), "Fraction of dates with >=2 distinct product4"),
- "V7_H1_single_date_bundle_flag": (("H1", "H5"), "Exactly one date and >=2 policies; shared physical feature"),
- "V7_H2_last_occasion_type": (("H2",), "0 first date, 1 new-only, 2 repeat-only, 3 mixed; -1 no history"),
- "V7_H2_days_since_last_new_product": (("H2",), "S minus latest first-observed product4 acquisition date"),
- "V7_H2_new_only_date_share": (("H2",), "New-only dates / dates AFTER customer's first observed date"),
- "V7_H2_repeat_only_date_share": (("H2",), "Repeat-only dates / dates AFTER customer's first observed date"),
- "V7_H2_mixed_date_share": (("H2",), "Mixed dates / dates AFTER customer's first observed date"),
- "V7_H3_age_product_share_90d": (("H3",), "Smoothed recent product4 policy share within age band"),
- "V7_H3_channel_product_share_90d": (("H3",), "Smoothed recent product4 policy share within recorded channel"),
- "V7_H3_age_channel_product_share_90d": (("H3",), "Smoothed recent product4 policy share within age x channel"),
- "V7_H3_channel_missing_flag": (("H3",), "Recorded customer CHANNEL unavailable before S"),
- "V7_H4_recent_transition_conf_max": (("H4",), "Max confidence of owned A -> candidate B; B first acquired in [S-1095,S)"),
- "V7_H4_recent_transition_conf_mean": (("H4",), "Mean confidence across supported owned A -> candidate B pairs"),
- "V7_H4_recent_transition_support_max": (("H4",), "Largest recent distinct-customer count among supported owned A -> B pairs"),
- "V7_H4_recent_transition_missing_flag": (("H4",), "No owned A -> candidate B pair meets recent support threshold"),
- "V7_H4_sales_velocity_ratio": (("H4",), "Smoothed daily policy rate in last 90d / rate in preceding 275d"),
- "V7_H5_tenure_days": (("H5",), "S minus first observed purchase date; observed tenure, not true lifetime"),
- "V7_H5_new_customer_365d_flag": (("H5",), "First observed purchase in [S-365,S)"),
-}
+@dataclass
+class FittedModel:
+    predict_scores: Callable[[pd.DataFrame], np.ndarray]
+    importance: pd.DataFrame  # feature, gain, split_count; empty if unsupported
+    metadata: dict[str, Any] = field(default_factory=dict)
 
 
-def register_v7(registry):
-    for name, (tags, definition) in DEFINITIONS.items():
-        registry.add(FeatureSpec(name, "V7", tags,
-            "candidate_snapshot" if tags[0] in ("H3", "H4") else "customer_snapshot",
-            definition, existing_equivalent="Audit original V1/V6/V7 inventory before enabling"))
-    return registry
+def lightgbm_result(model) -> FittedModel:
+    """Wrap an already-fitted Booster or sklearn-style binary LGBM model.
+
+    Call this INSIDE your adapter after the unchanged original training stages.
+    For multiclass/one-model-per-product/ensembles write a matching adapter.
+    """
+    booster = getattr(model, "booster_", model)
+    best = getattr(booster, "best_iteration", None)
+    iteration = best if best and best > 0 else None
+    importance = pd.DataFrame({
+        "feature": booster.feature_name(),
+        "gain": booster.feature_importance(importance_type="gain", iteration=iteration),
+        "split_count": booster.feature_importance(importance_type="split", iteration=iteration),
+    })
+    return FittedModel(
+        lambda x: np.asarray(booster.predict(x, num_iteration=iteration)),
+        importance, {"best_iteration": iteration},
+    )
 
 
-def history_before(events, snapshot):
-    if events.policy_id.isna().any() or events.policy_id.duplicated().any():
-        raise ValueError("Unique non-null policy IDs required; resolve source duplicates explicitly")
-    h = events.copy()
-    h["purchase_date"] = pd.to_datetime(h.purchase_date, errors="raise")
-    h = h[h.purchase_date.lt(pd.Timestamp(snapshot))].copy()
-    if h[["customer_id", "product4", "purchase_date"]].isna().any().any():
-        raise ValueError("Normalize/filter invalid history according to the existing pipeline first")
-    return h
+def attach_block(candidates: pd.DataFrame, block: pd.DataFrame, keys: list[str]):
+    """Only a validated many-to-one LEFT join; never silently lose candidate rows."""
+    if block.duplicated(keys).any() or block[keys].isna().any().any():
+        raise ValueError("Feature block has duplicate or NULL keys")
+    overlap = (set(block) & set(candidates)) - set(keys)
+    if overlap:
+        raise ValueError(f"Feature overwrite attempted: {overlap}")
+    # Explicit index restoration preserves original row ordering/index.
+    index = candidates.index.copy()
+    out = candidates.merge(block, on=keys, how="left", validate="many_to_one", sort=False)
+    if len(out) != len(candidates):
+        raise AssertionError("Join changed row count")
+    out.index = index
+    return out
 
 
-def build_customer_features(events, snapshot, customer_ids):
-    """One row per requested customer at S; builds H1/H2/H5 once."""
-    s = pd.Timestamp(snapshot)
-    h = history_before(events, s)
-    first = h.groupby(["customer_id", "product4"]).purchase_date.transform("min")
-    h["_new"] = h.purchase_date.eq(first)
-    occ = h.groupby(["customer_id", "purchase_date"]).agg(
-        n_policies=("policy_id", "size"), n_products=("product4", "nunique"),
-        any_new=("_new", "any"), all_new=("_new", "all")).reset_index()
-    first_date = occ.groupby("customer_id").purchase_date.transform("min")
-    occ["type"] = np.select([occ.purchase_date.eq(first_date), occ.all_new, ~occ.any_new], [0, 1, 2], default=3)
-    occ["multi"] = occ.n_policies.ge(2)
-    occ["same_product_multi"] = occ.multi & occ.n_products.eq(1)
-    occ["multi_product"] = occ.n_products.ge(2)
-    agg = occ.groupby("customer_id").agg(n_dates=("purchase_date", "size"),
-        n_policies=("n_policies", "sum"), first_date=("purchase_date", "min"),
-        multi_share=("multi", "mean"), same_share=("same_product_multi", "mean"),
-        different_share=("multi_product", "mean"))
-    latest = occ.sort_values("purchase_date").drop_duplicates("customer_id", keep="last").set_index("customer_id")
-    new_date = h[h._new].groupby("customer_id").purchase_date.max()
-    later = occ[occ.type.ne(0)]
-    counts = pd.crosstab(later.customer_id, later.type).reindex(columns=[1, 2, 3], fill_value=0)
-    shares = counts.div(counts.sum(axis=1), axis=0)
-    out = pd.DataFrame(index=pd.Index(list(customer_ids), name="customer_id"))
-    if out.index.has_duplicates or out.index.isna().any():
-        raise ValueError("Customer roster must be unique, non-null")
-    out["V7_H1_n_purchase_dates"] = agg.n_dates.reindex(out.index).fillna(0)
-    out["V7_H1_policies_per_purchase_date"] = agg.n_policies / agg.n_dates
-    out["V7_H1_multi_policy_date_share"] = agg.multi_share
-    out["V7_H1_same_product_multi_date_share"] = agg.same_share
-    out["V7_H1_multi_product_date_share"] = agg.different_share
-    out["V7_H1_single_date_bundle_flag"] = (agg.n_dates.eq(1) & agg.n_policies.ge(2)).reindex(out.index, fill_value=False).astype(int)
-    out["V7_H2_last_occasion_type"] = latest.type.reindex(out.index).fillna(-1).astype(int)
-    out["V7_H2_days_since_last_new_product"] = (s - new_date).dt.days
+def feature_diagnostics(train: pd.DataFrame, columns: list[str], sample_n=100_000):
+    """Training-only summary plus high correlations. Correlation != usefulness."""
+    x = train.loc[:, columns].sample(n=min(sample_n, len(train)), random_state=42)
+    quality = pd.DataFrame({"feature": columns,
+        "missing_pct": [100 * x[c].isna().mean() for c in columns],
+        "unique_values": [x[c].nunique(dropna=True) for c in columns]})
+    quality["constant_or_empty"] = quality.unique_values.le(1)
+    numeric = x.select_dtypes(include="number")
+    corr = numeric.corr(method="spearman")
+    pairs = []
+    for i, a in enumerate(corr.columns):
+        for b in corr.columns[i + 1:]:
+            value = corr.loc[a, b]
+            if pd.notna(value) and abs(value) >= .95:
+                pairs.append({"feature_a": a, "feature_b": b, "spearman": value})
+    return quality, pd.DataFrame(pairs, columns=["feature_a", "feature_b", "spearman"])
 
 
+def ranking_metrics(predictions: pd.DataFrame, queries: pd.DataFrame, k=5):
+    """Reference macro query metrics on the FULL fixed candidate ranking.
+
+    recall/NDCG/hit: queries with >=1 relevant candidate for that outcome only.
+    precision: all queries, fixed denominator k (unfilled slots count as misses).
+    For same/new-family, do NOT rerank or filter the recommendation list.
+    Production adapter must also emit the existing pipeline metrics unchanged.
+    """
+    if k != 5:
+        raise ValueError("This sample's report column names fix k=5")
+    if queries.duplicated(QUERY).any() or queries[QUERY].isna().any().any():
+        raise ValueError("Query roster must be unique and non-null")
+    p = predictions.copy()
+    if p.duplicated(KEY).any() or p[KEY].isna().any().any():
+        raise ValueError("Duplicate or NULL candidate keys")
+    if not p.y.isin([0, 1]).all() or not np.isfinite(p.score.to_numpy()).all():
+        raise ValueError("Invalid labels or scores")
+    if not p.loc[p.y.eq(1), "label_family"].isin(["same_family", "new_family"]).all():
+        raise ValueError("Positive labels require their pre-snapshot family classification")
+    roster = pd.MultiIndex.from_frame(queries[QUERY])
+    if not pd.MultiIndex.from_frame(p[QUERY]).isin(roster).all():
+        raise ValueError("Prediction query absent from eligible roster")
+    p["_tie"] = p.product4.astype(str)
+    p = p.sort_values(QUERY + ["score", "_tie"], ascending=[True, True, False, True])
+    p["_rank"] = p.groupby(QUERY, sort=False).cumcount() + 1
+    p["_discount"] = 1 / np.log2(p._rank + 1)
+    sizes = p.groupby(QUERY).size().reindex(roster, fill_value=0).to_numpy()
+    outputs = []
+    for outcome in ("any", "same_family", "new_family"):
+        relevant = p.y.eq(1)
+        if outcome != "any":
+            relevant &= p.label_family.eq(outcome)
+        p["_relevant"] = relevant.astype(int)
+        p["_hit"] = (relevant & p._rank.le(k)).astype(int)
+        p["_dcg"] = p._hit * p._discount
+        agg = p.groupby(QUERY)[["_relevant", "_hit", "_dcg"]].sum().reindex(roster, fill_value=0)
+        n = agg._relevant.to_numpy()
+        hit = agg._hit.to_numpy()
+        ideal_lookup = np.r_[0., np.cumsum(1 / np.log2(np.arange(1, k + 1) + 1))]
+        ideal = ideal_lookup[np.minimum(n.astype(int), k)]
+        q = queries.copy().reset_index(drop=True)
+        q["outcome"] = outcome
+        q["n_candidates"] = sizes
+        q["n_relevant"] = n
+        q["recall@5"] = np.divide(hit, n, out=np.full(len(n), np.nan), where=n > 0)
+        q["ndcg@5"] = np.divide(agg._dcg.to_numpy(), ideal, out=np.full(len(n), np.nan), where=ideal > 0)
+        q["hit_rate@5"] = np.where(n > 0, (hit > 0).astype(float), np.nan)
+        q["precision@5"] = hit / k
+        outputs.append(q)
+    return pd.concat(outputs, ignore_index=True)
 
 
-v7_feature_experiments.ipynb
+def summarize_queries(query_metrics: pd.DataFrame, segment=None):
+    keys = ["experiment", "baseline", "split", "seed", "outcome"]
+    if segment:
+        keys += [segment]
+    g = query_metrics.groupby(keys, dropna=False, observed=True)
+    counts = g.agg(n_queries=("customer_id", "size"),
+                   n_positive_queries=("n_relevant", lambda s: int(s.gt(0).sum())),
+                   n_zero_candidate_queries=("n_candidates", lambda s: int(s.eq(0).sum())))
+    return counts.join(g[METRICS].mean()).reset_index()
 
-{
-  "cells": [
-    {
-      "cell_type": "markdown",
-      "metadata": {},
-      "source": [
-        "# V7 feature experiments \u2014 integration template\n",
-        "\n",
-        "Use **AGENT_PROMPT.md** to connect this template to the actual V1/V6 training notebooks.\n",
-        "The helpers are executable samples; the production adapter/data wiring below are deliberately explicit.\n",
-        "Do not treat synthetic smoke-test outcomes as model findings.\n"
-      ],
-      "id": "v7-cell-00"
-    },
-    {
-      "cell_type": "code",
-      "metadata": {},
-      "execution_count": null,
-      "outputs": [],
-      "source": [
-        "from pathlib import Path\n",
-        "from datetime import datetime, timezone\n",
-        "import pandas as pd\n",
-        "from experiment_helpers import (\n",
-        "    FeatureRegistry, ExperimentSpec, ModelSplit, FittedModel,\n",
-        "    ExperimentRunner, make_experiments, lightgbm_result,\n",
-        "    feature_diagnostics, paired_customer_bootstrap,\n",
-        ")\n",
-        "from feature_builders import register_v7\n"
-      ],
-      "id": "v7-cell-01"
-    },
-    {
-      "cell_type": "markdown",
-      "metadata": {},
-      "source": [
-        "## 1. Editable configuration\n",
-        "\n",
-        "Replace the empty baseline lists using the original feature-selection code. V6 may already include V1.\n",
-        "Start with one seed; add paired seeds after the smoke run. Independent experiments run sequentially by default.\n"
-      ],
-      "id": "v7-cell-02"
-    },
-    {
-      "cell_type": "code",
-      "metadata": {},
-      "execution_count": null,
-      "outputs": [],
-      "source": [
-        "RUN_EXPERIMENTS = False\n",
-        "V1_FEATURES = []  # Required: exact original V1 list\n",
-        "V6_FEATURES = []  # Required: exact original V6 list (including inherited features)\n",
-        "SELECTED_GROUPS = (\"H1\", \"H4\")\n",
-        "SEEDS = (42,)\n",
-        "OUTPUT_DIR = Path(\"experiment_outputs\") / datetime.now(timezone.utc).strftime(\"v7_%Y%m%dT%H%M%S_%f\")\n",
-        "\n",
-        "EXPERIMENTS = make_experiments(baselines=(\"V1\", \"V6\"), groups=SELECTED_GROUPS)\n",
-        "EXPERIMENTS += [\n",
-        "    ExperimentSpec(\"V6_H1_H4\", \"V6\", add_tags=(\"H1\", \"H4\")),\n",
-        "    ExperimentSpec(\"V6_last_new_only\", \"V6\",\n",
-        "                   add_features=(\"V7_H2_days_since_last_new_product\",)),\n",
-        "]\n",
-        "# To test a replacement, specify add_features=(...) AND drop_features=(\"real_old_column\",).\n",
-        "# Keep the exact baseline experiment in the plan.\n"
-      ],
-      "id": "v7-cell-03"
-    },
-    {
-      "cell_type": "markdown",
-      "metadata": {},
-      "source": [
-        "## 2. Connect data and feature generation\n",
-        "\n",
-        "Return ModelSplit objects with frozen train, internal early-stop and outer evaluation frames.\n",
-        "Each frame contains snapshot/customer_id/product4, selected features and y.\n",
-        "Evaluation also contains label_family (same_family/new_family for positives, none otherwise).\n",
-        "Queries contains ALL eligible snapshot/customer_id pairs, including no-candidate queries,\n",
-        "and optional pre-snapshot segment fields such as tenure_band/age_band/channel.\n",
-        "\n",
-        "Build selected feature blocks once per snapshot, cache reduced Parquet, and join safely.\n",
-        "Use feature_builders.py as the small-data specification; port aggregation to the existing\n",
-        "DuckDB/Spark workflow. NEVER collect the full 27M-row policy source into pandas here.\n",
-        "Verify forward-time label windows: the supplied legacy snapshot roles need auditing.\n"
-      ],
-      "id": "v7-cell-04"
-    },
-    {
-      "cell_type": "code",
-      "metadata": {},
-      "execution_count": null,
-      "outputs": [],
-      "source": [
-        "def load_frozen_splits(selected_columns):\n",
-        "    # Agent integration point: wrap existing data preparation, negative sampling,\n",
-        "    # temporal splits and reduced feature-block joins. Return list[ModelSplit].\n",
-        "    # Record data/version/cutoff/candidate/negative/split rules in each manifest.\n",
-        "    raise NotImplementedError(\"Connect the original pipeline data and cached V7 builders\")\n"
-      ],
-      "id": "v7-cell-05"
-    },
-    {
-      "cell_type": "markdown",
-      "metadata": {},
-      "source": [
-        "## 3. Connect original training stages\n",
-        "\n",
-        "Fit only on train/internal early-stop. Keep the existing tuning, model objective,\n",
-        "weights, preprocessing and seed policy, with frozen baseline-selected parameters.\n",
-        "The callback gets no outer evaluation data. Persist the native trained model in run_dir.\n",
-        "For fitted pipelines, predict_scores must include the train-fitted preprocessing.\n"
-      ],
-      "id": "v7-cell-06"
-    },
-    {
-      "cell_type": "code",
-      "metadata": {},
-      "execution_count": null,
-      "outputs": [],
-      "source": [
-        "def fit_existing_pipeline(train, early_stop, columns, seed, run_dir, *, baseline_name):\n",
-        "    # Agent: call the actual existing training functions, with exactly columns.\n",
-        "    # For a single Booster on already-prepared features, the return can be:\n",
-        "    #     model = existing_training_stages(...)\n",
-        "    #     model.save_model(str(run_dir / \"model.txt\"))\n",
-        "    #     return lightgbm_result(model)\n",
-        "    # For multiple models/folds, provide the same scoring aggregation as production\n",
-        "    # and explicit per-model/normalised importance; do not invent an estimator.\n",
-        "    raise NotImplementedError(\"Connect existing V1/V6 training and scoring stages\")\n"
-      ],
-      "id": "v7-cell-07"
-    },
-    {
-      "cell_type": "markdown",
-      "metadata": {},
-      "source": [
-        "## 4. Inventory and resolved experiment sets\n",
-        "\n",
-        "Features shared by H1 and H5 appear once. Audit equivalence with existing features before\n",
-        "activating groups. The registry refuses unknown names and duplicate experiment sets.\n"
-      ],
-      "id": "v7-cell-08"
-    },
-    {
-      "cell_type": "code",
-      "metadata": {},
-      "execution_count": null,
-      "outputs": [],
-      "source": [
-        "if RUN_EXPERIMENTS:\n",
-        "    registry = FeatureRegistry().baseline(\"V1\", V1_FEATURES).baseline(\"V6\", V6_FEATURES)\n",
-        "    register_v7(registry)\n",
-        "    display(registry.table())\n",
-        "    resolved = {e.name: registry.resolve(e) for e in EXPERIMENTS}\n",
-        "    display(pd.DataFrame([\n",
-        "        {\"experiment\": e.name, \"baseline\": e.baseline,\n",
-        "         \"n_features\": len(resolved[e.name]), \"features\": resolved[e.name]}\n",
-        "        for e in EXPERIMENTS\n",
-        "    ]))\n",
-        "    selected_columns = list(dict.fromkeys(c for cols in resolved.values() for c in cols))\n",
-        "    frozen_splits = load_frozen_splits(selected_columns)\n",
-        "else:\n",
-        "    print(\"Template ready: connect the three integration areas before setting RUN_EXPERIMENTS=True.\")\n"
-      ],
-      "id": "v7-cell-09"
-    },
-    {
-      "cell_type": "markdown",
-      "metadata": {},
-      "source": [
-        "## 5. Training-only feature diagnostics\n",
-        "\n",
-        "Missingness, constants and correlations help spot mistakes/redundancy. They do not prove\n",
-        "whether a feature helps validation ranking. Also audit exact equivalence in the full implementation.\n"
-      ],
-      "id": "v7-cell-10"
-    },
-    {
-      "cell_type": "code",
-      "metadata": {},
-      "execution_count": null,
-      "outputs": [],
-      "source": [
-        "if RUN_EXPERIMENTS:\n",
-        "    for split in frozen_splits:\n",
-        "        quality, correlations = feature_diagnostics(split.train, selected_columns)\n",
-        "        display(quality)\n",
-        "        display(correlations)\n"
-      ],
-      "id": "v7-cell-11"
-    },
-    {
-      "cell_type": "markdown",
-      "metadata": {},
-      "source": [
-        "## 6. Run independent group comparisons\n",
-        "\n",
-        "The sample runner saves manifests, per-query results, gain/split importance where supported,\n",
-        "run times and result tables. Fresh output directory required. Full production cache/resume\n",
-        "and native metrics are specified in AGENT_PROMPT.md.\n"
-      ],
-      "id": "v7-cell-12"
-    },
-    {
-      "cell_type": "code",
-      "metadata": {},
-      "execution_count": null,
-      "outputs": [],
-      "source": [
-        "if RUN_EXPERIMENTS:\n",
-        "    runner = ExperimentRunner(registry, fit_existing_pipeline, OUTPUT_DIR, seeds=SEEDS)\n",
-        "    report = runner.run(EXPERIMENTS, frozen_splits)\n",
-        "    display(report.results)\n",
-        "    display(report.runs)\n",
-        "    display(report.feature_group_importance())\n",
-        "    report.plot()\n"
-      ],
-      "id": "v7-cell-13"
-    },
-    {
-      "cell_type": "markdown",
-      "metadata": {},
-      "source": [
-        "## 7. Segment and paired uncertainty checks\n",
-        "\n",
-        "Same-family/new-family metrics already appear in report.results. Their recommendation lists\n",
-        "are unchanged. For bootstrap, select the intended evaluation split first. The sample CI uses\n",
-        "equal customer weighting after averaging repeated snapshots/seeds for that customer.\n"
-      ],
-      "id": "v7-cell-14"
-    },
-    {
-      "cell_type": "code",
-      "metadata": {},
-      "execution_count": null,
-      "outputs": [],
-      "source": [
-        "if RUN_EXPERIMENTS:\n",
-        "    if \"tenure_band\" in report.query_metrics:\n",
-        "        display(report.by_segment(\"tenure_band\"))\n",
-        "    evaluation_scope = report.query_metrics[\n",
-        "        report.query_metrics[\"split\"].eq(frozen_splits[0].name)\n",
-        "    ]\n",
-        "    ci = paired_customer_bootstrap(\n",
-        "        evaluation_scope, \"V6_plus_H1\", \"V6_baseline\",\n",
-        "        metric=\"ndcg@5\", outcome=\"any\", n_boot=1000,\n",
-        "    )\n",
-        "    display(pd.DataFrame([ci]))\n"
-      ],
-      "id": "v7-cell-15"
-    },
-    {
-      "cell_type": "markdown",
-      "metadata": {},
-      "source": [
-        "## Decision\n",
-        "\n",
-        "Compare paired Recall@5/NDCG@5 changes, consistency across time/seeds, segment regressions,\n",
-        "and cost. Training gain alone is not a keep decision. Screen groups individually, then test\n",
-        "promising combinations and leave-one-group-out ablations. Confirm the selected configuration\n",
-        "on an untouched forward-time holdout. Keep same-family and new-family conclusions separate.\n"
-      ],
-      "id": "v7-cell-16"
-    }
-  ],
-  "metadata": {
-    "kernelspec": {
-      "display_name": "Python 3",
-      "language": "python",
-      "name": "python3"
-    },
-    "language_info": {
-      "name": "python",
-      "version": "3"
-    }
-  },
-  "nbformat": 4,
-  "nbformat_minor": 5
-}
+
+def add_baseline_deltas(summary: pd.DataFrame):
+    """Compare matching baseline, split, seed, outcome (never unrelated runs)."""
+    keys = ["baseline", "split", "seed", "outcome"]
+    extras = [c for c in summary if c not in keys + ["experiment"] + METRICS
+              and not c.startswith("n_")]
+    keys += extras
+    is_base = summary.experiment.eq(summary.baseline + "_baseline")
+    base = summary.loc[is_base, keys + METRICS].rename(columns={m: f"base_{m}" for m in METRICS})
+    out = summary.merge(base, on=keys, how="left", validate="many_to_one")
+    for m in METRICS:
+        out[f"delta_{m}"] = out[m] - out[f"base_{m}"]
+        out[f"relative_lift_pct_{m}"] = 100 * out[f"delta_{m}"] / out[f"base_{m}"].replace(0, np.nan)
+    return out
+
+
+def paired_customer_bootstrap(query_metrics, experiment, baseline_experiment,
+                              metric="ndcg@5", outcome="any", n_boot=1000, seed=42):
+    """Cluster by customer across snapshots/seeds; equal customer weight.
+
+    This CI describes mean customer-averaged paired delta, not independent rows
+    and not seed-to-seed uncertainty. Call on a prespecified evaluation scope.
+    """
+    keys = QUERY + ["split", "seed", "outcome"]
+    a = query_metrics.loc[(query_metrics.experiment == experiment) & (query_metrics.outcome == outcome)]
+    b = query_metrics.loc[(query_metrics.experiment == baseline_experiment) & (query_metrics.outcome == outcome)]
+    joined = a[keys + [metric]].merge(b[keys + [metric]], on=keys, suffixes=("_new", "_base"),
+                                    validate="one_to_one", how="outer", indicator=True)
+    if not joined._merge.eq("both").all():
+        raise ValueError("Cannot bootstrap unmatched evaluation rows")
+    joined["delta"] = joined[f"{metric}_new"] - joined[f"{metric}_base"]
+    values = joined.groupby("customer_id").delta.mean().dropna().to_numpy()
+    if not len(values):
+        return {"delta": np.nan, "low": np.nan, "high": np.nan, "n_customers": 0}
+    rng = np.random.default_rng(seed)
+    # O(N) temporary memory, not a bootstrap-by-customer matrix.
+    samples = [rng.choice(values, size=len(values), replace=True).mean() for _ in range(n_boot)]
+    low, high = np.quantile(samples, [.025, .975])
+    return {"delta": values.mean(), "low": low, "high": high, "n_customers": len(values)}
+
+
+class ExperimentRunner:
+    def __init__(self, registry: FeatureRegistry, fit_fn: Callable,
+                 output_dir: str | Path, seeds=(42,)):
+        self.registry, self.fit_fn = registry, fit_fn
+        self.output_dir, self.seeds = Path(output_dir), tuple(seeds)
+
+    def run(self, experiments: list[ExperimentSpec], splits: list[ModelSplit]):
+        if len({e.name for e in experiments}) != len(experiments):
+            raise ValueError("Experiment names must be unique")
+        if len({s.name for s in splits}) != len(splits) or len(set(self.seeds)) != len(self.seeds):
+            raise ValueError("Split names and seeds must be unique")
+        resolved = {e.name: self.registry.resolve(e) for e in experiments}
+        for baseline in {e.baseline for e in experiments}:
+            ref = [e for e in experiments if e.name == f"{baseline}_baseline"]
+            if len(ref) != 1 or resolved[ref[0].name] != list(self.registry.baselines[baseline]):
+                raise ValueError(f"Exact {baseline}_baseline must be included")
+        # Baselines V1 and V6 can intentionally be identical; fail on accidental
+        # duplicate feature sets WITHIN a baseline (e.g. H1/H5 overlap).
+        for baseline in {e.baseline for e in experiments}:
+            sets = [tuple(sorted(resolved[e.name])) for e in experiments if e.baseline == baseline]
+            if len(set(sets)) != len(sets):
+                raise ValueError(f"Duplicate feature sets under {baseline}")
+        for split in splits:
+            for frame in (split.train, split.early_stop, split.evaluation):
+                if frame.empty or frame.duplicated(KEY).any():
+                    raise ValueError("Split frames must be nonempty with unique candidate keys")
+                if not frame.y.isin([0, 1]).all():
+                    raise ValueError("Binary target required by this sample adapter contract")
+                missing = set(sum(resolved.values(), [])) - set(frame)
+                if missing:
+                    raise ValueError(f"Missing selected features: {missing}")
+            # Allow repeated customers over time but no overlapping queries.
+            query_sets = [set(map(tuple, f[QUERY].drop_duplicates().to_numpy()))
+                          for f in (split.train, split.early_stop, split.evaluation)]
+            if any(query_sets[i] & query_sets[j] for i, j in ((0, 1), (0, 2), (1, 2))):
+                raise ValueError("Train / early-stop / evaluation query leakage")
+        self.output_dir.mkdir(parents=True, exist_ok=False)
+        self.registry.table().to_csv(self.output_dir / "feature_registry.csv", index=False)
+        all_queries, all_importance, runs = [], [], []
+        for split in splits:
+            for experiment in experiments:
+                columns = resolved[experiment.name]
+                for seed in self.seeds:
+                    if not re.fullmatch(r"[A-Za-z0-9_-]+", experiment.name + split.name):
+                        raise ValueError("Use simple experiment/split names")
+                    run_dir = self.output_dir / f"{experiment.name}__{split.name}__{seed}"
+                    run_dir.mkdir()
+                    manifest = {"experiment": asdict(experiment), "columns": columns,
+                                "seed": seed, "split": split.name, "data": split.manifest}
+                    manifest["config_hash"] = hashlib.sha256(json.dumps(manifest, sort_keys=True,
+                                                                  default=str).encode()).hexdigest()
+                    (run_dir / "manifest.json").write_text(json.dumps(manifest, indent=2, default=str))
+                    start = time.perf_counter()
+                    try:
+                        # Fit callback MUST NOT see evaluation. It receives copies
+                        # to prevent accidental cross-experiment mutation.
+                        fitted = self.fit_fn(split.train.copy(), split.early_stop.copy(),
+                                             columns.copy(), seed, run_dir, baseline_name=experiment.baseline)
+                        fit_seconds = time.perf_counter() - start
+                        score_start = time.perf_counter()
+                        scores = np.asarray(fitted.predict_scores(split.evaluation[columns].copy()))
+                        if scores.shape != (len(split.evaluation),):
+                            raise ValueError("Adapter must return one score per candidate row")
+                        pred = split.evaluation[KEY + ["y", "label_family"]].copy()
+                        pred["score"] = scores
+                        q = ranking_metrics(pred, split.queries)
+                        for key, value in {"experiment": experiment.name, "baseline": experiment.baseline,
+                                           "split": split.name, "seed": seed}.items():
+                            q[key] = value
+                        q.to_csv(run_dir / "query_metrics.csv", index=False)
+                        # Production should write predictions as Parquet if approved locally.
+                        all_queries.append(q)
+                        imp = fitted.importance.copy()
+                        if not imp.empty:
+                            if set(imp.feature) != set(columns) or imp.feature.duplicated().any():
+                                raise ValueError("Importance must match all selected features")
+                            imp["gain_share"] = imp.gain / imp.gain.sum() if imp.gain.sum() else 0.
+                            imp["version"] = imp.feature.map(lambda n: self.registry.specs[n].version)
+                            # One ownership group prevents double-counting shared H1/H5 features.
+                            imp["owner_group"] = imp.feature.map(lambda n: (self.registry.specs[n].hypotheses or ("baseline",))[0])
+                            imp["tags"] = imp.feature.map(lambda n: ",".join(self.registry.specs[n].hypotheses))
+                            imp["experiment"], imp["split"], imp["seed"] = experiment.name, split.name, seed
+                            all_importance.append(imp)
+                            imp.to_csv(run_dir / "importance.csv", index=False)
+                        runs.append({"experiment": experiment.name, "baseline": experiment.baseline,
+                                     "split": split.name, "seed": seed, "status": "ok",
+                                     "n_features": len(columns), "fit_seconds": fit_seconds,
+                                     "score_eval_seconds": time.perf_counter() - score_start,
+                                     **fitted.metadata})
+                    except Exception as exc:
+                        (run_dir / "failure.json").write_text(json.dumps({"error": repr(exc)}))
+                        raise  # fail loudly; never compare silently incomplete experiments
+        query_metrics = pd.concat(all_queries, ignore_index=True)
+        importance = pd.concat(all_importance, ignore_index=True) if all_importance else pd.DataFrame()
+        summary = add_baseline_deltas(summarize_queries(query_metrics))
+        run_table = pd.DataFrame(runs)
+        for name, table in {"results": summary, "run_details": run_table,
+                            "feature_importance": importance}.items():
+            table.to_csv(self.output_dir / f"{name}.csv", index=False)
+        return ExperimentReport(summary, query_metrics, importance, run_table, self.output_dir)
+
+
+@dataclass
+class ExperimentReport:
+    results: pd.DataFrame
+    query_metrics: pd.DataFrame
+    importance: pd.DataFrame
+    runs: pd.DataFrame
+    output_dir: Path
+
+    def by_segment(self, column):
+        table = add_baseline_deltas(summarize_queries(self.query_metrics, column))
+        table.to_csv(self.output_dir / f"segment_{column}.csv", index=False)
+        return table
+
+    def feature_group_importance(self):
+        if self.importance.empty:
+            return pd.DataFrame()
+        return self.importance.groupby(["experiment", "split", "seed", "owner_group"], as_index=False)[["gain", "gain_share"]].sum()
+
+    def plot(self):
+        import matplotlib.pyplot as plt
+        # Keep each split separate. Averaging seeds is OK but is NOT a CI.
+        for split, rows in self.results[self.results.outcome.eq("any")].groupby("split"):
+            values = rows.groupby("experiment")["delta_ndcg@5"].mean().sort_values()
+            fig, ax = plt.subplots(figsize=(10, max(3, len(values) * .35)))
+            values.plot.barh(ax=ax)
+            ax.axvline(0, color="black", linewidth=.7)
+            ax.set(xlabel="NDCG@5 difference from matching baseline (mean over seeds)", title=split)
+            fig.tight_layout()
+            fig.savefig(self.output_dir / f"delta_ndcg_{split}.png", dpi=150)
+            plt.close(fig)
+        if not self.importance.empty:
+            for (experiment, split), rows in self.importance.groupby(["experiment", "split"]):
+                values = rows.groupby("feature").gain_share.mean().nlargest(20).sort_values()
+                fig, ax = plt.subplots(figsize=(10, 6))
+                values.plot.barh(ax=ax)
+                ax.set(xlabel="Share of training split gain (not validation improvement)", title=f"{experiment} / {split}")
+                fig.tight_layout()
+                fig.savefig(self.output_dir / f"importance_{experiment}_{split}.png", dpi=150)
+                plt.close(fig)
