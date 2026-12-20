@@ -1,206 +1,903 @@
-
-## Baseline analysis · VALIDATION
-
-### 1. How many ID1 predictions match the reference?
-
-Compare the selected model with always guessing the most common TRAIN ID. **Accuracy** counts every call equally. **Macro F1** gives each ID present in VALIDATION equal weight. **Weighted F1** gives frequent IDs more weight. If labels came from Claude, these scores measure agreement with Claude.
-
-We use the selected model once. All following cells reuse these predictions. Only aggregate counts and IDs are shown.
-
-
-```
-from IPython.display import display
-import matplotlib.pyplot as plt
-
-calls = validation[[TARGET, 'group_id']].rename(columns={TARGET: 'Actual'}).copy()
-with threadpool_limits(limits=2):
-    calls['Predicted'] = best_model.predict(validation[TEXT])
-
-errors = calls[calls.Actual != calls.Predicted]
-n = len(calls)
-accuracy = 100 * (n - len(errors)) / n
-
-summary = []
-for name, pred in [('Most common ID', np.full(n, majority_id)), ('Selected model', calls.Predicted)]:
-    m = evaluate(calls.Actual, pred, trained_classes)
-    correct = (calls.Actual == pred).sum()
-    summary.append([name, correct, n - correct, 100*m['accuracy'],
-                    100*m['macro_f1_observed_classes'], 100*m['weighted_f1']])
-
-print(f'Validation calls: {n}  |  Errors: {len(errors)}  |  One correction adds {100/n:.2f} percentage points')
-display(pd.DataFrame(summary, columns=['Method', 'Correct', 'Errors', 'Accuracy %',
-                                       'Macro F1 %', 'Weighted F1 %']).set_index('Method').round(2))
-```
-
-### 2. Which IDs have the most training data?
-
-The bars show each ID’s share of its own split, so TRAIN and VALIDATION are comparable despite different sizes. Start with the ten largest TRAIN classes. The numbers beside each bar count calls. A missing orange bar means that ID has no validation examples.
-
-**Read with care** · An ID with no validation examples has no measurable recall here. Use `support` to see counts for every ID.
-
-```
-support = pd.DataFrame({'Train': train[TARGET].value_counts(),
-                        'Validation': calls.Actual.value_counts()}).fillna(0).astype(int)
-support = support.sort_values('Train', ascending=False)
-support.index.name = 'ID1'
-print(f'{len(support)} trained IDs  |  {(support.Validation == 0).sum()} absent from validation')
-
-shares = 100 * support / support.sum()
-ax = shares.head(10).plot.barh(figsize=(8, 4), color=['#23648B', '#D16632'], width=0.76)
-for bars, column in zip(ax.containers, support.columns):
-    ax.bar_label(bars, labels=support[column].head(10).tolist(), padding=3, fontsize=8)
-ax.margins(x=0.15)
-ax.invert_yaxis()
-ax.set(xlabel='Share of calls in each split (%)', ylabel='ID1')
-ax.legend(frameon=False, bbox_to_anchor=(1, 1))
-plt.tight_layout()
-plt.show()
-```
-
-### 3. Which IDs are missed or predicted too often?
-
-**Missed** counts calls with this reference ID that went elsewhere. **False alarms** counts other calls incorrectly assigned to this ID. **Recall** is the percentage of actual calls found. **Precision** is the percentage of predictions that were correct.
-
-The table includes the five IDs with the most misses and the five with the most false alarms. An ID can appear in both lists. Check the counts before drawing conclusions from a high percentage. A dash means the rate has no denominator.
-
-```
-by_id = support.copy()
-by_id['Predicted'] = calls.Predicted.value_counts().reindex(by_id.index, fill_value=0)
-by_id['Missed'] = errors.Actual.value_counts().reindex(by_id.index, fill_value=0)
-correct = by_id.Validation - by_id.Missed
-by_id['False alarms'] = by_id.Predicted - correct
-by_id['Recall %'] = 100 * correct / by_id.Validation
-by_id['Precision %'] = 100 * correct / by_id.Predicted
-by_id['F1 %'] = 200 * correct / (by_id.Validation + by_id.Predicted)
-
-focus = pd.concat([by_id.nlargest(5, 'Missed'), by_id.nlargest(5, 'False alarms')])
-focus = focus[~focus.index.duplicated()].sort_values(['Missed', 'False alarms'], ascending=False)
-display(focus.round(1).fillna('—'))
-```
-
-#### Do IDs with fewer examples account for most mistakes?
-
-Each row groups IDs by their **number of TRAIN calls**. Compare **Accuracy %** with **Errors**. A small group can have the lowest accuracy but contribute few mistakes overall. An ID absent from validation contributes to the ID count only.
-
-```
-bands = pd.cut(by_id.Train, bins=[0, 5, 10, 20, 50, 100, np.inf],
-               labels=['1–5', '6–10', '11–20', '21–50', '51–100', '101+'])
-volume = by_id.groupby(bands, observed=True).agg(
-    IDs=('Train', 'size'), Calls=('Validation', 'sum'), Errors=('Missed', 'sum'))
-volume.index.name = 'Train calls per ID'
-volume['Accuracy %'] = 100 * (1 - volume.Errors / volume.Calls)
-volume['% of all errors'] = 100 * volume.Errors / len(errors)
-display(volume.round(1).fillna('—'))
-```
-
-### 4. Which mistakes repeat most often?
-
-Read each row as **Actual → Predicted**. A count of 8 out of 20 actual calls means 40% of that ID went to this one wrong ID. **Reverse** counts mistakes in the opposite direction. **Groups** counts independent conversation groups behind the errors.
-
-Start with large counts across several groups. When both directions are common, compare how the two IDs are defined. **Max gain (pp)** is the change in accuracy in percentage points if every error in this direction were fixed and nothing else changed.
-
-```
-pairs = (errors.groupby(['Actual', 'Predicted'])
-         .agg(Errors=('group_id', 'size'), Groups=('group_id', 'nunique'))
-         .reset_index().sort_values('Errors', ascending=False, kind='stable'))
-pairs.index = pd.RangeIndex(1, len(pairs) + 1, name='Rank')
-pairs['Actual calls'] = pairs.Actual.map(support.Validation)
-pairs['% of actual'] = 100 * pairs.Errors / pairs['Actual calls']
-counts = pd.crosstab(calls.Actual, calls.Predicted).reindex(
-    index=trained_classes, columns=trained_classes, fill_value=0)
-pairs['Reverse'] = [counts.loc[b, a] for a, b in zip(pairs.Actual, pairs.Predicted)]
-pairs['Max gain (pp)'] = 100 * pairs.Errors / n
-
-print(f'Distinct confusion pairs: {len(pairs)}  |  Total errors: {len(errors)}')
-display(pairs.head(10).round(2))
-```
-
-### 5. Where do those IDs get confused?
-
-Only IDs from the **six highest-ranked pairs** appear on both axes. Read across a row from the actual ID to the predicted ID. Blue diagonal cells are correct calls. Orange cells are errors, with darker shades for larger counts. Blanks mean zero.
-
-Predictions outside this selection are hidden, so a row can add up to less than its full validation count. Use the table above for rates.
-
-```
-ids = pd.unique(pairs[['Actual', 'Predicted']].head(6).to_numpy().ravel())
-if len(ids):
-    grid = counts.loc[ids, ids].to_numpy()
-    diagonal = np.eye(len(ids), dtype=bool)
-    fig, ax = plt.subplots(figsize=(6.6, 5.6))
-    largest_error = grid[~diagonal].max()
-    ax.imshow(diagonal, cmap='Blues', vmin=0, vmax=3)
-    ax.imshow(np.ma.masked_where(diagonal | (grid == 0), grid),
-              cmap='Oranges', vmin=0, vmax=1.25 * largest_error)
-    for i, j in zip(*np.nonzero(grid)):
-        dark = i != j and grid[i, j] >= 0.85 * largest_error
-        ax.text(j, i, grid[i, j], ha='center', va='center', color='white' if dark else '#12364B')
-    ax.set(xticks=range(len(ids)), yticks=range(len(ids)), xlabel='Predicted ID1', ylabel='Actual ID1')
-    ax.set_xticklabels(ids)
-    ax.set_yticklabels(ids)
-    ax.set_xticks(np.arange(len(ids) - 1) + 0.5, minor=True)
-    ax.set_yticks(np.arange(len(ids) - 1) + 0.5, minor=True)
-    ax.grid(which='minor', color='white', linewidth=1.4)
-    ax.tick_params(which='minor', length=0)
-    plt.tight_layout()
-    plt.show()
-else:
-    print('No validation errors to plot.')
-```
-
-### 6. Are the errors concentrated in a few pairs?
-
-Start at the left with the most frequent mistake, then add the next most frequent one. The curve shows the share of **all errors** covered so far. Each direction counts separately. The dot marks the first point at or above 50%.
-
-If the line climbs quickly, a few pairs are worth reviewing first. If it takes many pairs to cover half the mistakes, look for patterns across IDs, such as limited training data.
-
-```
-if len(errors):
-    covered = 100 * pairs.Errors.cumsum() / len(errors)
-    halfway = covered[covered >= 50].index[0]
-    print(f'Number of ranked pairs needed to cover half the errors: {halfway}')
-    cutoffs = sorted({min(k, len(pairs)) for k in [1, 5, 10, 20, 30]})
-    totals = pd.DataFrame({'Errors covered': pairs.Errors.cumsum(), 'Share %': covered})
-    totals.index.name = 'Top pairs'
-    display(totals.loc[cutoffs].round(1))
-
-    fig, ax = plt.subplots(figsize=(8, 3.1))
-    ax.plot([0, *covered.index], [0, *covered], color='#23648B', linewidth=2.4)
-    ax.axhline(50, color='#8797A2', linestyle='--', linewidth=1)
-    ax.scatter(halfway, covered.loc[halfway], color='#D16632', zorder=3)
-    ax.set(xlabel='Number of ranked pairs included', ylabel='Errors covered (%)',
-           xlim=(0, len(pairs)), ylim=(0, 105), yticks=[0, 25, 50, 75, 100])
-    ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))
-    plt.tight_layout()
-    plt.show()
-else:
-    print('No validation errors to rank.')
-```
-
-### 7. How much could fixing one mistake help?
-
-Choose a **rank** from section 4. The table shows the current result, a partial fix and the maximum gain for that direction. Change `fixed` and `new_errors` to try your own scenario. A new error means a previously correct call became wrong.
-
-These are arithmetic scenarios on this validation set. They show how much a change could be worth before you spend time building it. They cannot tell you whether a model change will achieve it.
-
-```
-rank = 1
-new_errors = 0
-
-if len(pairs):
-    assert rank in pairs.index, f'Choose a rank from 1 to {len(pairs)}.'
-    pair = pairs.loc[rank]
-    available = int(pair.Errors)
-    fixed = (available + 1) // 2   # Half, rounded up. Or enter a number from 0 to available.
-    assert 0 <= fixed <= available and 0 <= new_errors <= n - len(errors)
-    print(f'Actual ID {int(pair.Actual)} → predicted ID {int(pair.Predicted)}  |  Errors: {available}')
-
-    impact = pd.DataFrame({'Fixed': [0, fixed, available], 'New errors': [0, new_errors, 0]},
-                          index=['Current model', 'Your scenario', 'Best case for this pair'])
-    impact['Net fixes'] = impact.Fixed - impact['New errors']
-    impact['Gain (pp)'] = 100 * impact['Net fixes'] / n
-    impact['Accuracy %'] = accuracy + impact['Gain (pp)']
-    display(impact.round(2))
-else:
-    print('No errors to correct.')
-```
-
+{
+ "cells": [
+  {
+   "cell_type": "markdown",
+   "id": "c85325e8",
+   "metadata": {},
+   "source": [
+    "# PSC primary intent: grouped splitting and TF-IDF baseline\n",
+    "\n",
+    "Predict primary ID1 from the full Japanese transcript. Contact Id is metadata, never a feature. Requirements: pandas, numpy, scikit-learn, joblib, threadpoolctl. No external API is called.\n",
+    "\n",
+    "Use approximately 70% TRAIN / 15% VALIDATION / 15% TEST. Shared Contact Id values and identical whitespace-normalized transcripts stay together, including transitive links. Labels represented in fewer than three independent groups stay in TRAIN; their accuracy cannot be estimated here. Group constraints and rare classes prevent exact stratification.\n",
+    "\n",
+    "Fit vocabulary and weights on TRAIN only. Select the model on VALIDATION accuracy, with macro-F1 as tie-breaker. Freeze TEST predictions before accessing TEST labels. Do not iterate on TEST results. Labels inherited from Claude measure agreement unless independently verified by humans. The previous 90% claim is not an established baseline on this split.\n",
+    "\n",
+    "**Privacy:** exported datasets and predictions contain sensitive information. Keep the output directory on approved storage. Source data is never overwritten. This split checks same-day generalization, not performance on future days. Near-duplicate transcripts and shared customer/policy IDs are not detected by these grouping rules."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "psc-guide",
+   "metadata": {},
+   "source": [
+    "**For validation only, stop before “Freeze blind TEST predictions”.** Run All executes the original TEST cells too. The optional filter sits immediately after the original split and before training. The analysis charts use Matplotlib."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "aba3485d",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "from pathlib import Path\n",
+    "from datetime import datetime\n",
+    "import hashlib\n",
+    "import json\n",
+    "import platform\n",
+    "import numpy as np\n",
+    "import pandas as pd\n",
+    "import sklearn\n",
+    "import joblib\n",
+    "from sklearn.pipeline import Pipeline\n",
+    "from sklearn.feature_extraction.text import TfidfVectorizer\n",
+    "from sklearn.linear_model import LogisticRegression\n",
+    "from sklearn.multiclass import OneVsRestClassifier\n",
+    "from sklearn.metrics import accuracy_score, f1_score, classification_report, confusion_matrix\n",
+    "from threadpoolctl import threadpool_limits\n",
+    "\n",
+    "DATASET_PATH = Path(r'\\\\fzsys04u\\71800_CCD_C3600CM\\SurrenderAnalysis\\Krishna_team\\STT\\PSC Analysis Use Case\\psc_training_output\\psc_training_dataset_20261217_170229_677135.csv')\n",
+    "OUTPUT_ROOT = DATASET_PATH.parent\n",
+    "CONTACT, TEXT, TARGET = 'Contact Id', '文字起こし内容', 'ID1'\n",
+    "SEED = 42\n",
+    "SPLIT_NAMES = np.array(['TRAIN', 'VALIDATION', 'TEST'])\n",
+    "FRACTIONS = np.array([0.70, 0.15, 0.15])\n",
+    "RUN_DIR = OUTPUT_ROOT / f'psc_tfidf_{datetime.now():%Y%m%d_%H%M%S_%f}'"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "2260e09b",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "def load_dataset(path):\n",
+    "    frame = pd.read_csv(path, encoding='utf-8-sig', dtype={CONTACT: 'string', TEXT: 'string', TARGET: 'string'})\n",
+    "    required = {CONTACT, TEXT, TARGET}\n",
+    "    if not required.issubset(frame.columns):\n",
+    "        raise ValueError(f'Missing columns: {sorted(required - set(frame.columns))}')\n",
+    "    if 'split_data' in frame.columns:\n",
+    "        raise ValueError('This input already has a split. Reuse its frozen assignments rather than silently resplitting.')\n",
+    "    for column in required:\n",
+    "        if frame[column].isna().any() or frame[column].str.strip().eq('').any():\n",
+    "            raise ValueError(f'Missing or empty values in {column}')\n",
+    "    frame[CONTACT] = frame[CONTACT].str.strip()\n",
+    "    if not frame[TARGET].str.fullmatch(r'(?:[1-9]|[1-8][0-9]|9[0-4])').all():\n",
+    "        raise ValueError('ID1 must contain integer IDs from 1 to 94.')\n",
+    "    frame[TARGET] = frame[TARGET].astype(int)\n",
+    "    if frame.duplicated([CONTACT, TEXT, TARGET]).any():\n",
+    "        raise ValueError('Exact duplicate examples found. Resolve before splitting.')\n",
+    "    if frame.groupby([CONTACT, TEXT])[TARGET].nunique().gt(1).any():\n",
+    "        raise ValueError('Conflicting labels for the same Contact Id/transcript pair.')\n",
+    "    return frame.reset_index(drop=True)\n",
+    "\n",
+    "\n",
+    "def make_groups(frame):\n",
+    "    parent = list(range(len(frame)))\n",
+    "\n",
+    "    def root(index):\n",
+    "        while parent[index] != index:\n",
+    "            parent[index] = parent[parent[index]]\n",
+    "            index = parent[index]\n",
+    "        return index\n",
+    "\n",
+    "    normalized = frame[TEXT].str.replace(r'\\s+', ' ', regex=True).str.strip()\n",
+    "    for values in (frame[CONTACT], normalized):\n",
+    "        first = {}\n",
+    "        for index, value in enumerate(values):\n",
+    "            if value in first:\n",
+    "                parent[root(index)] = root(first[value])\n",
+    "            else:\n",
+    "                first[value] = index\n",
+    "    return pd.Series([root(i) for i in range(len(frame))], index=frame.index, name='group_id')\n",
+    "\n",
+    "\n",
+    "def split_dataset(frame, seed=SEED):\n",
+    "    result = frame.copy()\n",
+    "    result['group_id'] = make_groups(result)\n",
+    "    counts = pd.crosstab(result['group_id'], result[TARGET])\n",
+    "    matrix = counts.to_numpy()\n",
+    "    support = (matrix > 0).sum(axis=0)\n",
+    "    rare = support < 3\n",
+    "    forced_train = (matrix[:, rare] > 0).any(axis=1)\n",
+    "    if (~forced_train).sum() < 3:\n",
+    "        raise ValueError('Too few independent groups for three splits. Collect more labeled calls.')\n",
+    "    rng = np.random.default_rng(seed)\n",
+    "    best_score, best_assignment = float('inf'), None\n",
+    "    for _ in range(512):\n",
+    "        assignment = rng.choice(3, size=len(counts), p=FRACTIONS)\n",
+    "        assignment[forced_train] = 0\n",
+    "        observed = np.array([matrix[assignment == part].sum(axis=0) for part in range(3)])\n",
+    "        if (observed.sum(axis=1) == 0).any() or (observed[0] == 0).any():\n",
+    "            continue\n",
+    "        distribution_error = np.abs(observed / matrix.sum(axis=0) - FRACTIONS[:, None]).mean()\n",
+    "        size_error = np.abs(observed.sum(axis=1) / len(frame) - FRACTIONS).sum()\n",
+    "        missing_evaluation = (observed[1:, ~rare] == 0).mean() if (~rare).any() else 0\n",
+    "        score = distribution_error + size_error + 0.1 * missing_evaluation\n",
+    "        if score < best_score:\n",
+    "            best_score, best_assignment = score, assignment.copy()\n",
+    "    if best_assignment is None:\n",
+    "        raise ValueError('No valid grouped split found. Review class/group support.')\n",
+    "    mapping = pd.Series(SPLIT_NAMES[best_assignment], index=counts.index)\n",
+    "    result['split_data'] = result['group_id'].map(mapping)\n",
+    "    check_split(result)\n",
+    "    return result\n",
+    "\n",
+    "\n",
+    "def check_split(frame):\n",
+    "    if set(frame['split_data']) != set(SPLIT_NAMES):\n",
+    "        raise ValueError('All three partitions must be present.')\n",
+    "    normalized = frame[TEXT].str.replace(r'\\s+', ' ', regex=True).str.strip()\n",
+    "    for name, values in [('Contact Id', frame[CONTACT]), ('normalized transcript', normalized), ('group', frame['group_id'])]:\n",
+    "        if frame.groupby(values)['split_data'].nunique().gt(1).any():\n",
+    "            raise ValueError(f'Leakage across partitions: {name}')\n",
+    "    train_ids = set(frame.loc[frame['split_data'].eq('TRAIN'), TARGET])\n",
+    "    if not set(frame[TARGET]).issubset(train_ids):\n",
+    "        raise ValueError('Some evaluation labels have no training examples.')"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "116998f5",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "data = split_dataset(load_dataset(DATASET_PATH))\n",
+    "RUN_DIR.mkdir(parents=True, exist_ok=False)\n",
+    "split_path = RUN_DIR / 'psc_dataset_with_split.csv'\n",
+    "data.to_csv(split_path, index=False, encoding='utf-8-sig')\n",
+    "support_table = pd.crosstab(data[TARGET], data['split_data']).reindex(columns=SPLIT_NAMES, fill_value=0)\n",
+    "support_table['independent_groups'] = data.groupby(TARGET)['group_id'].nunique()\n",
+    "support_table['train_only_rare'] = support_table['independent_groups'].lt(3)\n",
+    "support_table.to_csv(RUN_DIR / 'class_support.csv')\n",
+    "print(data['split_data'].value_counts().reindex(SPLIT_NAMES).to_string())\n",
+    "print(f'Rare classes restricted to TRAIN: {support_table.train_only_rare.sum()}')\n",
+    "print(f'Frozen dataset: {split_path}')\n",
+    "\n",
+    "manifest = {\n",
+    "    'source': str(DATASET_PATH), 'source_sha256': hashlib.sha256(DATASET_PATH.read_bytes()).hexdigest(),\n",
+    "    'seed': SEED, 'requested_fractions': dict(zip(SPLIT_NAMES.tolist(), FRACTIONS.tolist())),\n",
+    "    'split_sha256': hashlib.sha256(split_path.read_bytes()).hexdigest(),\n",
+    "    'versions': {'python': platform.python_version(), 'pandas': pd.__version__, 'sklearn': sklearn.__version__, 'numpy': np.__version__},\n",
+    "    'target': TARGET, 'features': [TEXT], 'label_provenance': 'Source ID1; human verification not established',\n",
+    "    'selection_metric': 'Validation accuracy, then validation macro-F1 over observed validation classes',\n",
+    "}\n",
+    "with (RUN_DIR / 'manifest.json').open('x', encoding='utf-8') as handle:\n",
+    "    json.dump(manifest, handle, indent=2)"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "psc-filter-note",
+   "metadata": {},
+   "source": [
+    "## Optional filter · minimum TRAIN calls per ID1\n",
+    "\n",
+    "Leave `FILTER_RARE_IDS = False` for the original baseline. Set it to `True` to keep IDs with at least `MIN_TRAIN_CALLS` examples in TRAIN. A minimum of **6** removes the 0–5 band. A minimum of **1** hides empty IDs only.\n",
+    "\n",
+    "The split and support files saved above still contain the full dataset. From this point on, training, analysis and TEST use only the retained IDs. The original split assignments stay fixed. **Restart from the top after changing the filter** so the run starts with all rows."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "id": "psc-optional-filter",
+   "metadata": {},
+   "source": [
+    "FILTER_RARE_IDS = False\n",
+    "MIN_TRAIN_CALLS = 6\n",
+    "\n",
+    "if FILTER_RARE_IDS:\n",
+    "    if not isinstance(MIN_TRAIN_CALLS, int) or MIN_TRAIN_CALLS < 1:\n",
+    "        raise ValueError('MIN_TRAIN_CALLS must be a positive integer.')\n",
+    "    keep_ids = support_table.index[support_table['TRAIN'] >= MIN_TRAIN_CALLS]\n",
+    "    keep_rows = data[TARGET].isin(keep_ids)\n",
+    "    if len(keep_ids) < 2 or data.loc[keep_rows, 'split_data'].nunique() < 3:\n",
+    "        raise ValueError('Lower MIN_TRAIN_CALLS to retain at least two IDs and all three splits.')\n",
+    "    print(f'Keeping {len(keep_ids)} of {len(support_table)} observed IDs and {keep_rows.sum()} of {len(data)} calls.')\n",
+    "    data = data.loc[keep_rows].copy()\n",
+    "    support_table = support_table.loc[keep_ids].copy()"
+   ],
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "markdown",
+   "id": "ee3ff9ed",
+   "metadata": {},
+   "source": [
+    "## Fit on TRAIN, select on VALIDATION\n",
+    "\n",
+    "Character n-grams work without a Japanese word tokenizer. Compare a small, predeclared set of regularization strengths and class weights. All models see the same full transcript, not the summary or classifier-generated explanations. This bag-of-character baseline does not explicitly model which request occurred first. Compare against a majority-class baseline."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "4a19cd14",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "def build_model(c_value, class_weight):\n",
+    "    return Pipeline([\n",
+    "        ('tfidf', TfidfVectorizer(analyzer='char', ngram_range=(2, 4), min_df=2,\n",
+    "                                  max_features=40000, sublinear_tf=True, dtype=np.float64)),\n",
+    "        ('classifier', OneVsRestClassifier(LogisticRegression(\n",
+    "            C=c_value, class_weight=class_weight, solver='liblinear', max_iter=1000, random_state=SEED), n_jobs=1)),\n",
+    "    ])\n",
+    "\n",
+    "\n",
+    "def evaluate(y_true, prediction, trained_classes):\n",
+    "    return {\n",
+    "        'rows': len(y_true),\n",
+    "        'accuracy': float(accuracy_score(y_true, prediction)),\n",
+    "        'macro_f1_observed_classes': float(f1_score(y_true, prediction, labels=np.unique(y_true), average='macro', zero_division=0)),\n",
+    "        'macro_f1_all_trained_classes': float(f1_score(y_true, prediction, labels=trained_classes, average='macro', zero_division=0)),\n",
+    "        'weighted_f1': float(f1_score(y_true, prediction, average='weighted', zero_division=0)),\n",
+    "    }\n",
+    "\n",
+    "\n",
+    "train = data.loc[data['split_data'].eq('TRAIN')]\n",
+    "validation = data.loc[data['split_data'].eq('VALIDATION')]\n",
+    "trained_classes = np.sort(train[TARGET].unique())\n",
+    "majority_id = int(train[TARGET].mode().iloc[0])\n",
+    "validation_baseline = evaluate(validation[TARGET], np.full(len(validation), majority_id), trained_classes)\n",
+    "print('Validation majority baseline:', validation_baseline)\n",
+    "candidates = [(1.0, None), (4.0, None), (1.0, 'balanced')]\n",
+    "models, rows = [], []\n",
+    "with threadpool_limits(limits=2):\n",
+    "    for c_value, weight in candidates:\n",
+    "        model = build_model(c_value, weight)\n",
+    "        model.fit(train[TEXT], train[TARGET])\n",
+    "        prediction = model.predict(validation[TEXT])\n",
+    "        metrics = evaluate(validation[TARGET], prediction, trained_classes)\n",
+    "        rows.append({'C': c_value, 'class_weight': weight, **metrics})\n",
+    "        models.append(model)\n",
+    "validation_results = pd.DataFrame(rows)\n",
+    "validation_results.to_csv(RUN_DIR / 'validation_results.csv', index=False)\n",
+    "best_index = max(range(len(rows)), key=lambda i: (rows[i]['accuracy'], rows[i]['macro_f1_observed_classes']))\n",
+    "best_model = models[best_index]\n",
+    "joblib.dump(best_model, RUN_DIR / 'selected_model.joblib')\n",
+    "print(validation_results.to_string(index=False))\n",
+    "print(f'Selected candidate: {best_index}; the model remains fitted on TRAIN only.')"
+   ]
+  },
+  {
+   "id": "psc-overview",
+   "cell_type": "markdown",
+   "source": [
+    "## Baseline analysis\n",
+    "\n",
+    "### 1. How often does the selected model match the reference ID?\n",
+    "\n",
+    "Accuracy gives each call equal weight. Macro F1 gives each ID observed in the evaluation split equal weight. Weighted F1 gives frequent IDs more weight. If Claude supplied the labels, interpret these numbers as agreement unless people verified them."
+   ],
+   "metadata": {}
+  },
+  {
+   "id": "psc-score",
+   "cell_type": "code",
+   "source": [
+    "from IPython.display import display, HTML\n",
+    "import matplotlib.pyplot as plt\n",
+    "\n",
+    "calls = validation[[TARGET, 'group_id']].rename(columns={TARGET: 'Actual'}).copy()\n",
+    "with threadpool_limits(limits=2):\n",
+    "    calls['Predicted'] = best_model.predict(validation[TEXT])\n",
+    "\n",
+    "def summary_row(m):\n",
+    "    return {'Calls evaluated': m['rows'], 'Wrong calls': round(m['rows'] * (1 - m['accuracy'])),\n",
+    "            'Accuracy %': 100*m['accuracy'], 'Macro F1 %': 100*m['macro_f1_observed_classes'],\n",
+    "            'Weighted F1 %': 100*m['weighted_f1']}\n",
+    "\n",
+    "baseline = evaluate(calls.Actual, calls.Predicted, trained_classes)\n",
+    "display(pd.DataFrame({'Most frequent TRAIN ID': summary_row(validation_baseline),\n",
+    "                      'Selected model': summary_row(baseline)}).T.round(2))\n",
+    "print(f'One extra correct prediction adds {100/len(calls):.2f} percentage points.')"
+   ],
+   "metadata": {},
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "id": "psc-settings",
+   "cell_type": "markdown",
+   "source": [
+    "### 2. Which IDs have the most training data?\n",
+    "\n",
+    "`BAND_BY` groups IDs by TRAIN calls or all calls in the current run. `FOCUS_BAND` selects which group to inspect in detail. These are display settings only. They do not change the model. If the chosen group is empty, select a different band.\n",
+    "\n",
+    "Long tables scroll vertically. A dash means the rate has no denominator."
+   ],
+   "metadata": {}
+  },
+  {
+   "id": "psc-settings-code",
+   "cell_type": "code",
+   "source": [
+    "BAND_BY = 'Train'        # 'Train' or 'All'\n",
+    "FOCUS_BAND = 'Auto'      # 'Auto' selects the smallest nonempty band, or choose '0', '1–5', '6–10', '11–20', '21–50', '51–100', '101+' or 'All IDs'\n",
+    "bands = ['0', '1–5', '6–10', '11–20', '21–50', '51–100', '101+']\n",
+    "FOCUS_BAND = FOCUS_BAND.replace('-', '–')\n",
+    "assert BAND_BY in ['Train', 'All'] and FOCUS_BAND in bands + ['Auto', 'All IDs']\n",
+    "\n",
+    "def table(frame, height=340):\n",
+    "    if frame.empty:\n",
+    "        print('No rows match this selection.')\n",
+    "        return\n",
+    "    html = frame.to_html(na_rep='—', float_format=lambda x: f'{x:.2f}', border=0)\n",
+    "    html = html.replace('<th>', '<th style=\"padding:6px 9px;white-space:nowrap\">')\n",
+    "    html = html.replace('<td>', '<td style=\"padding:5px 9px;text-align:right;white-space:nowrap\">')\n",
+    "    html = html.replace('<thead>', '<thead style=\"position:sticky;top:0;background:#17364e;color:white\">')\n",
+    "    display(HTML(f'<div style=\"overflow:auto;max-height:{height}px\">{html}</div>'))\n",
+    "\n",
+    "inventory = support_table[['TRAIN','VALIDATION','TEST']].copy()\n",
+    "if not globals().get('FILTER_RARE_IDS', False):\n",
+    "    inventory = inventory.reindex(range(1, 95), fill_value=0)\n",
+    "inventory.columns = ['Train calls', 'Validation calls', 'Test calls']\n",
+    "inventory.index.name = 'ID1'\n",
+    "inventory['All calls'] = inventory.sum(axis=1)\n",
+    "for basis in ['Train', 'All']:\n",
+    "    inventory[basis + ' band'] = pd.cut(inventory[basis + ' calls'],\n",
+    "        [-1, 0, 5, 10, 20, 50, 100, np.inf], labels=bands)\n",
+    "if FOCUS_BAND == 'Auto':\n",
+    "    FOCUS_BAND = inventory.loc[inventory['Train calls'] > 0, BAND_BY + ' band'].min()"
+   ],
+   "metadata": {},
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "id": "psc-distribution",
+   "cell_type": "markdown",
+   "source": [
+    "#### Exact counts and missing IDs\n",
+    "\n",
+    "The chart compares the ten largest TRAIN classes. Bar length shows percentage within a split. Numbers at the ends are **call counts**. With the filter off, the table includes the whole permitted range of 1–94. With it on, only retained IDs appear.\n",
+    "\n",
+    "An ID absent everywhere may simply be unused in the taxonomy. With zero actual validation or TEST calls, recall cannot be measured in that split. An incorrect prediction of that ID still counts as a false alarm."
+   ],
+   "metadata": {}
+  },
+  {
+   "id": "psc-shares",
+   "cell_type": "code",
+   "source": [
+    "def show_distribution(counts):\n",
+    "    order = counts.sort_values(['Train calls','All calls'], ascending=False)\n",
+    "    top = order[order['Train calls'] > 0].head(10)[['Train calls','Validation calls']]\n",
+    "    shares = 100 * top / counts[top.columns].sum().replace(0, np.nan)\n",
+    "    ax = shares.plot.barh(figsize=(8,4), color=['#246589','#D06732'], width=0.77)\n",
+    "    for bars, column in zip(ax.containers, top.columns):\n",
+    "        ax.bar_label(bars, labels=top[column].tolist(), padding=3, fontsize=8)\n",
+    "    ax.invert_yaxis()\n",
+    "    ax.margins(x=0.16)\n",
+    "    ax.set(xlabel='Share of calls in the split (%)', ylabel='ID1')\n",
+    "    ax.legend(frameon=False, bbox_to_anchor=(1,1))\n",
+    "    plt.tight_layout()\n",
+    "    plt.show()\n",
+    "    table(order)\n",
+    "\n",
+    "show_distribution(inventory)\n",
+    "for column in ['All calls', 'Train calls', 'Validation calls', 'Test calls']:\n",
+    "    missing = inventory[column].eq(0)\n",
+    "    if column != 'All calls':\n",
+    "        missing &= inventory['All calls'].gt(0)\n",
+    "    label = 'No calls anywhere' if column == 'All calls' else f'No {column.lower()}'\n",
+    "    print(f'{label} ({missing.sum()} IDs)', inventory.index[missing].tolist())\n",
+    "print('The three split lists exclude IDs that are empty everywhere.')"
+   ],
+   "metadata": {},
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "id": "psc-class",
+   "cell_type": "markdown",
+   "source": [
+    "### 3. Which IDs are missed or predicted too often?\n",
+    "\n",
+    "Read each ID from left to right. **Actual calls** have this reference label. **Times predicted** counts how often the model chose it. **Missed calls** went to another ID. **False alarms** came from other IDs.\n",
+    "\n",
+    "**Recall** measures the share of actual calls found. **Precision** measures how often this prediction was right. **F1** combines them. When there are no actual calls but some false alarms, recall is undefined and F1 is zero. When both counts are zero, all three rates are undefined."
+   ],
+   "metadata": {}
+  },
+  {
+   "id": "psc-per-id",
+   "cell_type": "code",
+   "source": [
+    "def by_id(frame):\n",
+    "    ids = inventory.copy()\n",
+    "    def count(values):\n",
+    "        return values.value_counts().reindex(ids.index, fill_value=0)\n",
+    "    actual = ids['Actual calls'] = count(frame.Actual)\n",
+    "    predicted = ids['Times predicted'] = count(frame.Predicted)\n",
+    "    correct = ids['Correct calls'] = count(frame.loc[frame.Actual == frame.Predicted, 'Actual'])\n",
+    "    ids['Missed calls'] = actual - correct\n",
+    "    ids['False alarms'] = predicted - correct\n",
+    "    ids['Precision %'] = 100 * correct / predicted\n",
+    "    ids['Recall %'] = 100 * correct / actual\n",
+    "    ids['F1 %'] = 200 * correct / (actual + predicted)\n",
+    "    return ids\n",
+    "\n",
+    "metrics = ['Actual calls', 'Times predicted', 'Correct calls', 'Missed calls', 'False alarms',\n",
+    "           'Precision %', 'Recall %', 'F1 %']\n",
+    "val_ids = by_id(calls)\n",
+    "table(val_ids[['Train calls'] + metrics].sort_values(['Missed calls','False alarms'], ascending=False))"
+   ],
+   "metadata": {},
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "id": "psc-heat-info",
+   "cell_type": "markdown",
+   "source": [
+    "#### Which IDs stand out?\n",
+    "\n",
+    "The left heatmap shows counts. Darker orange means more mistakes. The right heatmap uses the same IDs in the same order. Darker blue means stronger performance. Look at actual calls before trusting an extreme percentage. The chart shows up to six leaders for each kind of error."
+   ],
+   "metadata": {}
+  },
+  {
+   "id": "psc-heat",
+   "cell_type": "code",
+   "source": [
+    "def highlights(ids, selected_band=False):\n",
+    "    cols = ['Missed calls', 'False alarms']\n",
+    "    leaders = pd.concat([ids[ids[c] > 0].nlargest(6, c) for c in cols])\n",
+    "    leaders = leaders[~leaders.index.duplicated()]\n",
+    "    if selected_band:\n",
+    "        leaders = ids.sort_index()\n",
+    "    if leaders.empty:\n",
+    "        print('No IDs to highlight here.')\n",
+    "        return\n",
+    "    fig, axes = plt.subplots(1, 2, figsize=(9, 1.6 + 0.38*len(leaders)), constrained_layout=True)\n",
+    "    for ax, fields, cmap, limit in [(axes[0], cols, 'Oranges', leaders[cols].max().max()),\n",
+    "                                    (axes[1], metrics[-3:], 'Blues', 100)]:\n",
+    "        values = leaders[fields].to_numpy(dtype=float)\n",
+    "        ax.imshow(values, aspect='auto', vmin=0, vmax=limit, cmap=cmap)\n",
+    "        ax.set_xticks(range(len(fields)), fields)\n",
+    "        ax.set_yticks(range(len(leaders)), [f'ID {i}  (n={v})' for i,v in leaders['Actual calls'].items()])\n",
+    "        for (i, j), value in np.ndenumerate(values):\n",
+    "            ax.text(j, i, '—' if np.isnan(value) else f'{value:.0f}', ha='center', va='center',\n",
+    "                    color='white' if value > limit * 0.60 else '#18384C')\n",
+    "    plt.show()\n",
+    "\n",
+    "highlights(val_ids)"
+   ],
+   "metadata": {},
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "id": "psc-bands-title",
+   "cell_type": "markdown",
+   "source": [
+    "#### How do individual IDs within each band behave?\n",
+    "\n",
+    "The first table summarizes the chosen size bands. The second table isolates your selected band and shows **both** TRAIN and whole-dataset counts. The heatmap for this band includes IDs with zero calls, where **n** shows actual validation calls. The last table lists every ID in band order. Change the two view settings in section 2 to zoom in.\n",
+    "\n",
+    "The band accuracy counts correct calls across its IDs. Check for an ID that performs very differently from others of similar size. After the original TEST evaluation, the last table shows validation and TEST on separate rows for each ID."
+   ],
+   "metadata": {}
+  },
+  {
+   "id": "psc-bands-table",
+   "cell_type": "code",
+   "source": [
+    "def detail(ids, focus=True):\n",
+    "    band = BAND_BY + ' band'\n",
+    "    view = ids.sort_values([band, 'Missed calls'], ascending=[True, False])\n",
+    "    if focus and FOCUS_BAND != 'All IDs':\n",
+    "        view = view[view[band] == FOCUS_BAND]\n",
+    "    return view[[band, 'Train calls', 'All calls'] + metrics]\n",
+    "\n",
+    "def band_report(ids):\n",
+    "    totals = ids.groupby(BAND_BY + ' band', observed=True).agg(\n",
+    "        **{'Number of IDs': ('Actual calls','size'), 'Actual calls': ('Actual calls','sum'),\n",
+    "           'Missed calls': ('Missed calls','sum'), 'False alarms': ('False alarms','sum')})\n",
+    "    totals['Accuracy %'] = 100 * (1 - totals['Missed calls'] / totals['Actual calls'])\n",
+    "    totals['Share of errors %'] = 100 * totals['Missed calls'] / totals['Missed calls'].sum()\n",
+    "    table(totals)\n",
+    "    print(f'Selected {BAND_BY.lower()} band · {FOCUS_BAND}')\n",
+    "    table(detail(ids))\n",
+    "    if FOCUS_BAND != 'All IDs':\n",
+    "        selected = ids[ids[BAND_BY + ' band'] == FOCUS_BAND]\n",
+    "        for start in range(0, len(selected), 18):\n",
+    "            highlights(selected.iloc[start:start+18], selected_band=True)\n",
+    "    print('All IDs in band order')\n",
+    "    table(detail(ids, focus=False))\n",
+    "\n",
+    "band_report(val_ids)"
+   ],
+   "metadata": {},
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "id": "psc-pairs-info",
+   "cell_type": "markdown",
+   "source": [
+    "### 4. Which mistakes repeat most often?\n",
+    "\n",
+    "Read **Actual ID → Predicted ID**. Each ID has its own numeric TRAIN count and size band. **Same train band?** compares the two sizes. The final columns repeat the comparison using all splits. **Linked groups** counts independent groups of calls behind this mistake.\n",
+    "\n",
+    "**Share of actual ID calls %** divides the error count by every call with that actual ID. **Reverse errors** counts mistakes in the opposite direction. Ties are ordered by ID."
+   ],
+   "metadata": {}
+  },
+  {
+   "id": "psc-pairs",
+   "cell_type": "code",
+   "source": [
+    "def rank_pairs(frame):\n",
+    "    wrong = frame[frame.Actual != frame.Predicted]\n",
+    "    p = wrong.groupby(['Actual','Predicted']).agg(\n",
+    "        **{'Wrong calls': ('group_id','size'), 'Linked groups': ('group_id','nunique')})\n",
+    "    reverse = p['Wrong calls'].swaplevel()\n",
+    "    p['Reverse errors'] = reverse.reindex(p.index, fill_value=0)\n",
+    "    p = p.reset_index().sort_values('Wrong calls', ascending=False, kind='stable')\n",
+    "    p.index = pd.RangeIndex(1, len(p) + 1, name='Rank')\n",
+    "    p['Share of actual ID calls %'] = 100 * p['Wrong calls'] / p.Actual.map(frame.Actual.value_counts())\n",
+    "    for basis in ['Train', 'All']:\n",
+    "        for side in ['Actual','Predicted']:\n",
+    "            for suffix in ['calls','band']:\n",
+    "                p[f'{side} {basis.lower()} {suffix}'] = p[side].map(inventory[f'{basis} {suffix}'])\n",
+    "        p[f'Same {basis.lower()} band?'] = np.where(\n",
+    "            p[f'Actual {basis.lower()} band'] == p[f'Predicted {basis.lower()} band'], 'Yes', 'No')\n",
+    "    p = p.rename(columns={'Actual':'Actual ID', 'Predicted':'Predicted ID'})\n",
+    "    first = ['Actual ID', 'Predicted ID', 'Wrong calls', 'Actual train calls', 'Predicted train calls',\n",
+    "             'Actual train band', 'Predicted train band', 'Same train band?']\n",
+    "    return p[first + [name for name in p if name not in first]]\n",
+    "\n",
+    "pairs = rank_pairs(calls)\n",
+    "table(pairs.rename(columns={\n",
+    "    'Actual train calls': 'TRAIN calls for actual ID', 'Predicted train calls': 'TRAIN calls for predicted ID',\n",
+    "    'Actual train band': 'Actual ID · TRAIN band', 'Predicted train band': 'Predicted ID · TRAIN band',\n",
+    "    'Actual all calls': 'All calls for actual ID', 'Predicted all calls': 'All calls for predicted ID',\n",
+    "    'Actual all band': 'Actual ID · all calls band', 'Predicted all band': 'Predicted ID · all calls band',\n",
+    "    'Same all band?': 'Same band across all calls?', 'Linked groups': 'Distinct linked groups'\n",
+    "}))"
+   ],
+   "metadata": {},
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "id": "psc-pair-size",
+   "cell_type": "markdown",
+   "source": [
+    "#### Do low-volume IDs get mistaken for high-volume IDs?\n",
+    "\n",
+    "Each cell counts **errors only** from one TRAIN band to another. The second table shows the percentage of each row’s errors. A diagonal entry means different IDs in the same band. Large bands can attract more predictions simply because they are common."
+   ],
+   "metadata": {}
+  },
+  {
+   "id": "psc-pair-size-table",
+   "cell_type": "code",
+   "source": [
+    "def band_confusion(p):\n",
+    "    if p.empty:\n",
+    "        print('No band confusions.')\n",
+    "        return\n",
+    "    matrix = p.pivot_table(index='Actual train band', columns='Predicted train band',\n",
+    "                           values='Wrong calls', aggfunc='sum', fill_value=0, observed=True)\n",
+    "    print('Wrong calls')\n",
+    "    table(matrix)\n",
+    "    print('Where each row’s errors went (%)')\n",
+    "    table(100 * matrix.div(matrix.sum(axis=1), axis=0))\n",
+    "\n",
+    "band_confusion(pairs)"
+   ],
+   "metadata": {},
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "id": "psc-matrix",
+   "cell_type": "markdown",
+   "source": [
+    "### 5. Where do the most confused IDs overlap?\n",
+    "\n",
+    "Read across a row from the actual ID to the prediction. Blue cells are correct. Orange cells are errors. Blanks are zero. Both axes include the IDs from the six most frequent directions. Predictions outside this selection are omitted, so use section 4 for full rates."
+   ],
+   "metadata": {}
+  },
+  {
+   "id": "psc-matrix-plot",
+   "cell_type": "code",
+   "source": [
+    "def confusion_plot(frame, pairs):\n",
+    "    ids = pd.unique(pairs[['Actual ID', 'Predicted ID']].head(6).to_numpy().ravel())\n",
+    "    if len(ids):\n",
+    "        grid = pd.crosstab(frame.Actual, frame.Predicted).reindex(index=ids, columns=ids, fill_value=0).to_numpy()\n",
+    "        diagonal = np.eye(len(ids), dtype=bool)\n",
+    "        fig, ax = plt.subplots(figsize=(6.6, 5.6))\n",
+    "        largest_error = grid[~diagonal].max()\n",
+    "        ax.imshow(diagonal, cmap='Blues', vmin=0, vmax=3)\n",
+    "        ax.imshow(np.ma.masked_where(diagonal | (grid == 0), grid),\n",
+    "                  cmap='Oranges', vmin=0, vmax=1.25 * largest_error)\n",
+    "        for i, j in zip(*np.nonzero(grid)):\n",
+    "            dark = i != j and grid[i, j] >= 0.85 * largest_error\n",
+    "            ax.text(j, i, grid[i, j], ha='center', va='center', color='white' if dark else '#12364B')\n",
+    "        ax.set(xticks=range(len(ids)), yticks=range(len(ids)), xlabel='Predicted ID1', ylabel='Actual ID1')\n",
+    "        ax.set_xticklabels(ids)\n",
+    "        ax.set_yticklabels(ids)\n",
+    "        ax.set_xticks(np.arange(len(ids) - 1) + 0.5, minor=True)\n",
+    "        ax.set_yticks(np.arange(len(ids) - 1) + 0.5, minor=True)\n",
+    "        ax.grid(which='minor', color='white', linewidth=1.4)\n",
+    "        ax.tick_params(which='minor', length=0)\n",
+    "        plt.tight_layout()\n",
+    "        plt.show()\n",
+    "    else:\n",
+    "        print('No validation errors to plot.')\n",
+    "\n",
+    "confusion_plot(calls, pairs)"
+   ],
+   "metadata": {},
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "id": "psc-concentration",
+   "cell_type": "markdown",
+   "source": [
+    "### 6. Are errors concentrated in a few pairs?\n",
+    "\n",
+    "Start with the most frequent direction and add the next one. The dot marks the first point covering at least half the errors. If the curve climbs quickly, inspect those pairs first. A gradual climb suggests you should also look for patterns across many IDs."
+   ],
+   "metadata": {}
+  },
+  {
+   "id": "psc-cumulative",
+   "cell_type": "code",
+   "source": [
+    "def concentration(pairs):\n",
+    "    if len(pairs):\n",
+    "        covered = 100 * pairs['Wrong calls'].cumsum() / pairs['Wrong calls'].sum()\n",
+    "        halfway = covered[covered >= 50].index[0]\n",
+    "        print(f'Number of ranked pairs needed to cover half the errors: {halfway}')\n",
+    "        cutoffs = sorted({min(k, len(pairs)) for k in [1, 5, 10, 20, 30]})\n",
+    "        totals = pd.DataFrame({'Errors covered': pairs['Wrong calls'].cumsum(), 'Share of all errors %': covered})\n",
+    "        totals.index.name = 'Top pairs'\n",
+    "        display(totals.loc[cutoffs].round(1))\n",
+    "\n",
+    "        fig, ax = plt.subplots(figsize=(8, 3.1))\n",
+    "        ax.plot([0, *covered.index], [0, *covered], color='#23648B', linewidth=2.4)\n",
+    "        ax.axhline(50, color='#8797A2', linestyle='--', linewidth=1)\n",
+    "        ax.scatter(halfway, covered.loc[halfway], color='#D16632', zorder=3)\n",
+    "        ax.set(xlabel='Number of ranked pairs included', ylabel='Errors covered (%)',\n",
+    "               xlim=(0, len(pairs)), ylim=(0, 105), yticks=[0, 25, 50, 75, 100])\n",
+    "        ax.xaxis.set_major_locator(plt.MaxNLocator(integer=True))\n",
+    "        plt.tight_layout()\n",
+    "        plt.show()\n",
+    "    else:\n",
+    "        print('No validation errors to rank.')\n",
+    "\n",
+    "concentration(pairs)"
+   ],
+   "metadata": {},
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "id": "psc-impact",
+   "cell_type": "markdown",
+   "source": [
+    "### 7. How much could fixing one mistake help?\n",
+    "\n",
+    "**All ranks** are shown below. Read the first accuracy column for fixing **only that direction**. The last column assumes you fix **every direction up to that rank**. Each error belongs to one direction, so these cumulative counts have no overlap.\n",
+    "\n",
+    "All gains are in percentage points (pp) and assume no new mistakes. They are ceilings on this sample, not expected improvements."
+   ],
+   "metadata": {}
+  },
+  {
+   "id": "psc-all-ranks",
+   "cell_type": "code",
+   "source": [
+    "def impact_table(frame, p):\n",
+    "    out = p[['Actual ID','Predicted ID','Wrong calls']].copy()\n",
+    "    start = 100 * (frame.Actual == frame.Predicted).mean()\n",
+    "    out['Maximum gain (pp)'] = 100 * out['Wrong calls'] / len(frame)\n",
+    "    out['Accuracy fixing this pair %'] = start + out['Maximum gain (pp)']\n",
+    "    out['Cumulative fixes'] = out['Wrong calls'].cumsum()\n",
+    "    out['Accuracy fixing ranks 1 to this rank %'] = start + 100 * out['Cumulative fixes'] / len(frame)\n",
+    "    return out\n",
+    "\n",
+    "all_ranks = impact_table(calls, pairs)\n",
+    "table(all_ranks)"
+   ],
+   "metadata": {},
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "id": "psc-scenario",
+   "cell_type": "markdown",
+   "source": [
+    "#### Try a partial fix\n",
+    "\n",
+    "Set a rank from the table above. Leave `fixed=None` to fix half the calls rounded up, or enter a whole number. A new error is a call that used to be correct. The calculation subtracts those losses."
+   ],
+   "metadata": {}
+  },
+  {
+   "id": "psc-scenario-code",
+   "cell_type": "code",
+   "source": [
+    "def scenario(frame, p, rank=1, fixed=None, new_errors=0):\n",
+    "    if rank not in p.index:\n",
+    "        print('Select a rank present in the table above.')\n",
+    "        return\n",
+    "    row = p.loc[rank]\n",
+    "    available = int(row['Wrong calls'])\n",
+    "    good = (frame.Actual == frame.Predicted).sum()\n",
+    "    if fixed is None:\n",
+    "        fixed = (available + 1) // 2\n",
+    "    if not (0 <= fixed <= available and 0 <= new_errors <= good):\n",
+    "        print(f'Choose 0–{available} fixes and 0–{good} new errors.')\n",
+    "        return\n",
+    "    print(f\"Actual ID {row['Actual ID']} → predicted ID {row['Predicted ID']}\")\n",
+    "    out = pd.DataFrame({'Errors fixed': [0, fixed, available], 'New errors': [0, new_errors, 0]},\n",
+    "                       index=['Current model', 'Your scenario', 'Best case for this pair'])\n",
+    "    out['Net fixes'] = out['Errors fixed'] - out['New errors']\n",
+    "    out['Gain (pp)'] = 100 * out['Net fixes'] / len(frame)\n",
+    "    out['Accuracy %'] = 100 * good / len(frame) + out['Gain (pp)']\n",
+    "    table(out)\n",
+    "\n",
+    "scenario(calls, pairs, rank=1, fixed=None, new_errors=0)"
+   ],
+   "metadata": {},
+   "execution_count": null,
+   "outputs": []
+  },
+  {
+   "cell_type": "markdown",
+   "id": "psc-stop",
+   "metadata": {},
+   "source": [
+    "**End of validation analysis.** Stop here while comparing settings. The next cells freeze and evaluate TEST once per run, exactly as in the original notebook."
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "f6fd98dd",
+   "metadata": {},
+   "source": [
+    "## Freeze blind TEST predictions\n",
+    "\n",
+    "This cell uses only TEST features and metadata. No TEST labels are provided to the estimator. Run once per experiment; changing hyperparameters after viewing TEST results invalidates the blind evaluation. This is a procedural holdout, not access control: the input CSV still contains labels."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "e0782dbc",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "blind_path = RUN_DIR / 'test_blind_predictions.csv'\n",
+    "if blind_path.exists() or (RUN_DIR / 'test_metrics.json').exists():\n",
+    "    raise FileExistsError('TEST predictions already exist for this run. Do not tune against TEST.')\n",
+    "blind_features = data.loc[data['split_data'].eq('TEST'), [CONTACT, TEXT, 'group_id']].copy()\n",
+    "with threadpool_limits(limits=2):\n",
+    "    test_prediction = best_model.predict(blind_features[TEXT])\n",
+    "    scores = best_model.predict_proba(blind_features[TEXT]).max(axis=1)\n",
+    "blind_predictions = blind_features[[CONTACT, 'group_id']].copy()\n",
+    "blind_predictions['predicted_ID1'] = test_prediction\n",
+    "blind_predictions['model_score'] = scores\n",
+    "blind_predictions.to_csv(blind_path, index=True, index_label='source_row', encoding='utf-8-sig', mode='x')\n",
+    "print(f'Frozen {len(blind_predictions)} TEST predictions. Scores are not calibrated confidence estimates.')"
+   ]
+  },
+  {
+   "cell_type": "markdown",
+   "id": "c8897b8d",
+   "metadata": {},
+   "source": [
+    "## Reveal TEST labels and evaluate once\n",
+    "\n",
+    "Accuracy is exact primary-ID agreement. Report macro-F1, per-class support and confusion counts so common classes cannot hide weak rare-class performance. IDs absent from TEST cannot be assessed. This does not evaluate secondary intents or the final all-intents FAQ/WebCC rule."
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "bfc54563",
+   "metadata": {},
+   "outputs": [],
+   "source": [
+    "metrics_path = RUN_DIR / 'test_metrics.json'\n",
+    "if metrics_path.exists():\n",
+    "    raise FileExistsError('TEST has already been evaluated for this run. Read the saved metrics instead.')\n",
+    "frozen = pd.read_csv(blind_path, dtype={CONTACT: 'string'}, index_col='source_row')\n",
+    "expected_rows = data.index[data['split_data'].eq('TEST')]\n",
+    "if not frozen.index.equals(expected_rows) or not frozen[CONTACT].equals(data.loc[expected_rows, CONTACT]):\n",
+    "    raise ValueError('Frozen predictions are not aligned with the TEST partition.')\n",
+    "test_truth = data.loc[frozen.index, TARGET]\n",
+    "test_metrics = evaluate(test_truth, frozen['predicted_ID1'], trained_classes)\n",
+    "test_metrics['majority_baseline'] = evaluate(test_truth, np.full(len(test_truth), majority_id), trained_classes)\n",
+    "test_metrics['selected_candidate'] = rows[best_index]\n",
+    "test_metrics['trained_ids_absent_from_test'] = sorted(set(map(int, trained_classes)) - set(map(int, test_truth)))\n",
+    "with metrics_path.open('x', encoding='utf-8') as handle:\n",
+    "    json.dump(test_metrics, handle, indent=2)\n",
+    "report = classification_report(test_truth, frozen['predicted_ID1'], labels=trained_classes, output_dict=True, zero_division=0)\n",
+    "pd.DataFrame(report).transpose().to_csv(RUN_DIR / 'test_classification_report.csv')\n",
+    "pd.DataFrame(confusion_matrix(test_truth, frozen['predicted_ID1'], labels=trained_classes),\n",
+    "             index=trained_classes, columns=trained_classes).rename_axis('true_ID1').to_csv(RUN_DIR / 'test_confusion_matrix.csv')\n",
+    "review = frozen.assign(true_ID1=test_truth)\n",
+    "review['correct'] = review['predicted_ID1'].eq(review['true_ID1'])\n",
+    "review.to_csv(RUN_DIR / 'test_predictions_with_labels.csv', index_label='source_row', encoding='utf-8-sig')\n",
+    "print(json.dumps(test_metrics, indent=2))\n",
+    "print(f'Artifacts saved in: {RUN_DIR}')"
+   ]
+  },
+  {
+   "cell_type": "code",
+   "execution_count": null,
+   "id": "c46aa2dd",
+   "metadata": {},
+   "outputs": [],
+   "source": []
+  },
+  {
+   "id": "psc-test-detail-title",
+   "cell_type": "markdown",
+   "source": [
+    "### Compare each ID on VALIDATION and TEST\n",
+    "\n",
+    "Each ID has one row per split. The first table shows the band selected in section 2. The second shows all IDs in this run, ordered by band. A zero actual count means recall cannot be assessed in that split."
+   ],
+   "metadata": {}
+  },
+  {
+   "cell_type": "code",
+   "id": "psc-test-detail",
+   "metadata": {},
+   "source": [
+    "test_calls = review[['true_ID1', 'predicted_ID1']].rename(\n",
+    "    columns={'true_ID1': 'Actual', 'predicted_ID1': 'Predicted'})\n",
+    "test_ids = by_id(test_calls)\n",
+    "\n",
+    "for focus in [True, False]:\n",
+    "    if not focus and FOCUS_BAND == 'All IDs':\n",
+    "        break\n",
+    "    print(f'Selected band · {FOCUS_BAND}' if focus else 'All bands')\n",
+    "    joint = pd.concat({'Validation': detail(val_ids, focus), 'Test': detail(test_ids, focus)},\n",
+    "                      names=['Split', 'ID1']).reset_index()\n",
+    "    joint = joint.sort_values([BAND_BY + ' band', 'ID1'], kind='stable')\n",
+    "    table(joint.set_index(['ID1', 'Split']))"
+   ],
+   "execution_count": null,
+   "outputs": []
+  }
+ ],
+ "metadata": {
+  "kernelspec": {
+   "display_name": "Python 3",
+   "language": "python",
+   "name": "python3"
+  },
+  "language_info": {
+   "name": "python"
+  }
+ },
+ "nbformat": 4,
+ "nbformat_minor": 5
+}
