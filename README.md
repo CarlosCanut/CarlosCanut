@@ -1,254 +1,465 @@
-Refactor the existing notebook's analysis sections to make
-them simpler, more business-oriented and useful for model
-selection and future experiment benchmarking.
+What your colleague shared with you is actually the main component you need. Azure AI Language has a pretrained NLP model specifically designed to identify personally identifiable information (PII).
 
-IMPORTANT:
-- Preserve all original cells created by my colleague exactly
-  as they are, including data loading, grouped splitting,
-  model training, model selection and blind TEST evaluation.
-- Preserve my optional dataset filtering cell.
-- Remove the previously added analysis cells, including
-  redundant charts, tables, helper functions and metrics.
-- Replace them with the following analysis sections.
-- Use only VALIDATION predictions for development analysis.
-- Insert the new sections before the original blind TEST cells.
-- Do not retrain models or implement an actual LLM fallback.
-- Use the existing best_model and calculate prediction
-  probabilities only once.
+You can use it directly without training a model, downloading anything from Hugging Face, implementing hundreds of regex rules or using an LLM.
 
-The business objective is to maximize the percentage of
-conversations automatically classified by our inexpensive
-model while maintaining high accuracy and minimizing the
-number of conversations requiring an LLM fallback.
+Let me explain how it works from scratch so you can replicate it in your Synapse notebook.
 
-# 1. Baseline performance overview
+1. What is Azure AI Language PII Detection?
 
-Generate a compact summary table containing:
+Azure AI Language is a managed NLP service provided by Microsoft. One of its capabilities is Personally Identifiable Information Detection, which performs a specialized form of Named Entity Recognition (NER).
 
-- Total training samples
-- Total validation samples
-- Number of trained categories
-- Number of categories represented in validation
-- Correct predictions
-- Incorrect predictions
-- Overall accuracy
-- Macro F1 over observed classes
-- Weighted F1
-- Majority-class baseline accuracy
+You provide a text, and Azure identifies which parts of that text contain personal information.
 
-Include an additional table showing the number of categories,
-training samples, validation samples and validation accuracy
-grouped by training samples per ID:
+For example, given this synthetic transcript:
 
-1–5, 6–10, 11–20, 21–50, 51–100 and 101+.
+山田太郎です。電話番号は090-1234-5678です。
+メールアドレスを変更したいです。
 
-# 2. Classification errors and improvement opportunities
+Azure could identify the following entities.
 
-Generate a per-ID performance table containing:
+Text	Category	Confidence*
+山田太郎	Person	0.99
+090-1234-5678	PhoneNumber	0.98
 
-- ID1
-- Training samples
-- Validation samples (Support)
-- Total predictions for this ID
-- Correct predictions (TP)
-- Incorrectly assigned to this ID (FP)
-- Incorrectly assigned to other IDs (FN)
-- Precision %
-- Recall %
-- F1 %
+Illustrative confidence scores.
 
-Sort by the highest number of missed predictions.
+The advantage over regex is that Azure can use linguistic context to recognize entities such as people’s names and addresses, even when they don’t follow a fixed format.
 
-Generate another table ranking the most frequent confusion
-pairs containing:
+Japanese is officially supported. 
 
-- Actual ID
-- Predicted ID
-- Training samples for each ID
-- Training sample-size band for each ID
-- Number of errors
-- Percentage of all errors
-- Maximum potential accuracy improvement in percentage points
-- Cumulative percentage of errors
+The architecture is quite simple.
 
-Generate a filtered confusion matrix showing only the IDs
-involved in the 10 most frequent confusion pairs.
+flowchart TD
+    A[STT Transcript] --> B[Azure AI Language]
+    B --> C[Pretrained PII detection model]
+    C --> D[Detected entities]
+    C --> E[Automatically redacted text]
+    D --> F[Custom placeholders]
+    E --> G[Intent classification]
+    F --> G
 
-# 3. Prediction reliability and acceptance thresholds
+2. What do you need to use it?
 
-Calculate two independent reliability metrics:
+You need three things.
 
-- Maximum prediction score (Top-1 score)
-- Prediction margin (Top-1 score minus Top-2 score)
+Requirement	Description
+Azure Language resource	The deployed Azure service
+Endpoint	URL to access that service
+Credential	Permission to authenticate against it
 
-For each metric, generate a cumulative threshold table.
+Since your colleague is already using it, I would ask him:
 
-A threshold of 0.60 must include ALL predictions with
-a score greater than or equal to 0.60, rather than only
-predictions within an individual score interval.
+Could you share the Azure Language endpoint you’re using for PII detection and how you’re initializing the credential? Are you using Managed Identity or retrieving the API key from Key Vault?
 
-Include:
+You probably already have the infrastructure available.
 
-- Acceptance threshold
-- Accepted predictions
-- Correctly accepted predictions
-- Incorrectly accepted predictions
-- Selective accuracy %
-- Selective risk %
-- Coverage %
-- Conversations redirected to LLM
-- LLM fallback %
-- Error capture rate %
-- Correct predictions unnecessarily redirected
+3. Step-by-step implementation
 
-Display thresholds in increments of 0.05 and calculate
-all unique thresholds internally for optimal selection.
+I would start by creating these cells in a new notebook.
 
-Generate two charts:
+Cell 1 — Install dependencies
 
-1. Acceptance threshold vs selective accuracy, coverage
-   and selective risk, separately for each strategy.
-2. Risk-coverage curve comparing both strategies.
+%pip install azure-ai-textanalytics==5.4.0 azure-identity
 
-# 4. Optimal acceptance threshold and model benchmarking
+The first library contains the Azure NLP client. The second handles Azure authentication.
 
-Generate a summary table identifying the maximum achievable
-coverage at each of these minimum selective accuracy targets:
+I’m using version 5.4.0 because it corresponds to the SDK interface your colleague shared. 
 
-- 85%
-- 90%
-- 95%
-- 98%
+If your Synapse Spark pool already has these libraries installed, skip this step.
 
-For both maximum prediction score and prediction margin,
-include:
+Cell 2 — Connect to Azure
 
-- Acceptance strategy
-- Required accuracy
-- Selected threshold
-- Achieved selective accuracy
-- Selective risk
-- Coverage
-- Accepted predictions
-- Incorrectly accepted predictions
-- LLM fallback percentage
-- Error capture rate
+If your colleague already has language_endpoint and credential defined, simply reuse them.
 
-Include an editable minimum accepted sample count of 30
-for exploratory threshold selection.
+from azure.ai.textanalytics import TextAnalyticsClient
+client = TextAnalyticsClient(
+    endpoint=language_endpoint,
+    credential=credential
+)
 
-If no threshold satisfies the requirements, explicitly
-indicate that no qualifying threshold exists.
+Otherwise, you have two common options.
 
-Make this table reusable for comparing future models.
+Option A — Azure identity
 
-# 5. Selected threshold and fallback effectiveness
+from azure.identity import DefaultAzureCredential
+from azure.ai.textanalytics import TextAnalyticsClient
+language_endpoint = (
+    "https://YOUR-RESOURCE.cognitiveservices.azure.com/"
+)
+credential = DefaultAzureCredential()
+client = TextAnalyticsClient(
+    endpoint=language_endpoint,
+    credential=credential
+)
 
-Allow me to manually configure:
+This works when your environment has a supported Azure identity configured with the necessary permissions.
 
-ACCEPTANCE_STRATEGY = "margin"  # or "max_score"
-ACCEPTANCE_THRESHOLD = 0.30
+Option B — Synapse with Key Vault
 
-Generate an error detection confusion matrix with:
+If your team uses Key Vault to store credentials:
 
-- TP: Incorrect predictions redirected to the LLM.
-- FP: Correct predictions redirected to the LLM.
-- TN: Correct predictions accepted locally.
-- FN: Incorrect predictions accepted locally.
+from notebookutils import mssparkutils
+from azure.core.credentials import AzureKeyCredential
+from azure.ai.textanalytics import TextAnalyticsClient
+language_endpoint = (
+    "https://YOUR-RESOURCE.cognitiveservices.azure.com/"
+)
+api_key = mssparkutils.credentials.getSecret(
+    "KEY_VAULT_NAME",
+    "SECRET_NAME",
+    "LINKED_SERVICE_NAME"
+)
+credential = AzureKeyCredential(api_key)
+client = TextAnalyticsClient(
+    endpoint=language_endpoint,
+    credential=credential
+)
 
-Display it as an annotated 2x2 heatmap with descriptive
-labels and appropriate colors.
+Synapse supports retrieving secrets through linked Key Vault services. 
 
-Generate a summary table containing:
+Both options use the same PII detection service.
 
-- Selective accuracy %
-- Selective risk %
-- Coverage %
-- LLM fallback %
-- Error capture rate %
-- Error detection precision %
-- Undetected errors across all conversations %
-- Unnecessary LLM requests
+Cell 3 — Create some testing data
 
-# 6. Remaining errors after fallback
+Before using your actual STT data, create a few synthetic Japanese transcripts.
 
-Investigate only predictions accepted locally using
-the selected threshold.
+batch = [
+    "私の名前は山田太郎です。住所を変更したいです。",
+    "電話番号は090-1234-5678です。",
+    "メールアドレスはtaro@example.comです。",
+    "東京都新宿区西新宿に住んでいます。",
+    "保険を解約したいです。"
+]
 
-Generate a per-ID table containing:
+Each element of the list represents one document. In your case, that would normally be one call transcript or a section of a long call.
 
-- ID1
-- Original predictions
-- Accepted predictions
-- Rejected predictions
-- Correctly accepted predictions (TP)
-- Incorrectly accepted predictions (FP)
-- Accepted conversations incorrectly assigned elsewhere (FN)
-- Accepted precision %
-- Accepted recall %
-- Accepted F1 %
+Cell 4 — Execute PII detection
 
-Generate an additional confusion-pair comparison table:
+This is your colleague’s snippet.
 
-- Actual ID
-- Predicted ID
-- Original errors
-- Errors redirected to LLM
-- Remaining undetected errors
-- Error capture rate per pair
+results = client.recognize_pii_entities(
+    documents=batch,
+    language="ja",
+    disable_service_logs=True
+)
 
-Sort by remaining undetected errors.
+This single function performs all the Azure PII detection.
 
-# 7. Business impact summary
+Parameter	Meaning
+documents	List of texts to analyze
+language="ja"	Analyze Japanese text
+disable_service_logs=True	Disable service-side troubleshooting logging of input text
 
-Create a final executive summary table containing:
+There are other optional parameters, but I would leave them at their defaults initially.
 
-- Original model accuracy
-- Automated classification accuracy
-- Percentage of workload automated
-- Percentage of workload requiring LLM
-- Percentage of original classification errors detected
-- Percentage of undetected errors across all conversations
-- Estimated reduction in LLM requests
+In particular, I would avoid restricting the categories because you want maximum detection coverage. 
 
-Include an editable business volume:
+4. Understanding what Azure returns
 
-DAILY_CONVERSATIONS = 10000
+This is where it gets interesting.
 
-Calculate the projected daily number of:
+The variable results contains one result for each document you submitted.
 
-- Automatically classified conversations
-- Correctly classified local conversations
-- Incorrectly classified local conversations
-- Conversations requiring LLM processing
-- LLM requests avoided
+Each successful result has two particularly useful attributes.
 
-Do not assume that the LLM will correctly classify every
-rejected conversation. Do not claim final hybrid accuracy
-or actual financial savings without measured LLM results.
+result.entities
+result.redacted_text
 
-# General implementation requirements
+Option 1 — See what Azure detected
 
-- Keep the notebook minimal, readable and easy to modify.
-- Avoid unnecessary abstractions and duplicated calculations.
-- Use pandas, NumPy, scikit-learn and Matplotlib.
-- Use descriptive column names and readable charts.
-- Display percentages rounded to two decimal places.
-- Keep full numerical precision internally.
-- Clearly distinguish counts from percentages.
-- Handle zero denominators and empty results gracefully.
-- Treat prediction scores as uncalibrated.
-- Flag results based on insufficient sample sizes.
-- If the optional dataset filter is enabled, clearly state
-  that coverage and accuracy apply only to retained IDs.
+Run this only on your synthetic examples, since entity text contains the original personal information.
 
-Before each analysis, add a short Markdown cell explaining:
+import pandas as pd
+rows = []
+for i, result in enumerate(results):
+    if result.is_error:
+        continue
+    for entity in result.entities:
+        rows.append({
+            "document": i,
+            "text": entity.text,
+            "category": entity.category,
+            "confidence": entity.confidence_score,
+            "offset": entity.offset,
+            "length": entity.length
+        })
+entities_df = pd.DataFrame(rows)
+display(entities_df)
 
-1. What the analysis measures.
-2. Why it is useful.
-3. How the main metrics are calculated in simple language.
-4. What decisions I can make based on the results.
+You should get something conceptually similar to this.
 
-Every chart and table should have a clear analytical purpose.
-Avoid generating additional exploratory charts or redundant
-tables outside these requirements.
+document	text	category	confidence	offset	length
+0	山田太郎	Person	0.99	5	4
+1	090-1234-5678	PhoneNumber	0.98	5	13
+2	taro@example.com	Email	0.99	9	16
+
+These are illustrative results. The actual detections and scores will come from your Azure resource.
+
+What does each attribute mean?
+
+Attribute	Explanation
+entity.text	Original sensitive information
+entity.category	Type of sensitive information
+entity.confidence_score	Model confidence in the detection
+entity.offset	Character position where the entity starts
+entity.length	Number of characters occupied by the entity
+entity.subcategory	Additional classification, when available
+
+Microsoft exposes these attributes through the PiiEntity object. Python uses Unicode code-point indexing by default, which is useful when replacing Japanese text. 
+
+Option 2 — Get automatically masked text
+
+Azure already does this for you.
+
+for result in results:
+    if not result.is_error:
+        print(result.redacted_text)
+
+Illustrative output:
+
+私の名前は****です。住所を変更したいです。
+電話番号は*************です。
+メールアドレスは****************です。
+**********に住んでいます。
+保険を解約したいです。
+
+You have now implemented NLP-based PII masking without writing a single regex.
+
+5. How to replace PII with placeholders instead
+
+This is the approach I would use for your intent classification model.
+
+Azure has already identified where every detected entity is located. You only need to decide what to replace it with.
+
+Cell 5 — Define your replacement strategy
+
+PLACEHOLDERS = {
+    "Person": "",
+    "Address": "[ADDRESS]",
+    "PhoneNumber": "[PHONE]",
+    "Email": "[EMAIL]",
+    "CreditCardNumber": "[CARD]",
+    "JPBankAccountNumber": "[ACCOUNT]",
+    "JPMyNumberPersonal": "",
+    "DateTime": "",
+    "Age": "",
+    "IPAddress": "",
+}
+
+Any detected category outside this dictionary will also be removed.
+
+Cell 6 — Implement the replacement function
+
+def replace_pii(text, result):
+    if result.is_error or result.warnings:
+        return None
+    entities = sorted(
+        result.entities,
+        key=lambda entity: entity.offset,
+        reverse=True
+    )
+    masked_text = text
+    previous_start = len(text)
+    for entity in entities:
+        start = entity.offset
+        end = start + entity.length
+        # Withhold unexpected or overlapping spans
+        if not (0 <= start < end <= previous_start):
+            return None
+        if text[start:end] != entity.text:
+            return None
+        replacement = PLACEHOLDERS.get(
+            entity.category, ""
+        )
+        masked_text = (
+            masked_text[:start]
+            + " " + replacement + " "
+            + masked_text[end:]
+        )
+        previous_start = start
+    return " ".join(masked_text.split())
+
+Why do we use reverse=True?
+
+Imagine this sentence.
+
+My name is Carlos and my email is carlos@example.com
+
+Azure identifies two entities.
+
+Entity	Start	Length
+Carlos	11	6
+carlos@example.com	34	18
+
+If you remove Carlos first, the position of the email changes.
+
+By starting with the last entity, you preserve the original locations of all preceding entities.
+
+Cell 7 — Apply the function
+
+masked_texts = [
+    replace_pii(text, result)
+    for text, result in zip(batch, results)
+]
+
+For your synthetic examples, you can compare the results.
+
+comparison_df = pd.DataFrame({
+    "original": batch,
+    "masked": masked_texts
+})
+display(comparison_df)
+
+Illustrative result:
+
+Original	Masked
+私の名前は山田太郎です。住所を変更したいです。	私の名前は です。住所を変更したいです。
+電話番号は090-1234-5678です。	電話番号は [PHONE] です。
+メールアドレスはtaro@example.comです。	メールアドレスは [EMAIL] です。
+東京都新宿区西新宿に住んでいます。	[ADDRESS] に住んでいます。
+保険を解約したいです。	保険を解約したいです。
+
+The intent remains available for your TF-IDF model.
+
+6. How to apply it to your actual dataset
+
+Azure has a limit of five documents per synchronous PII request and 5,120 text elements per document. 
+
+Therefore, you need to process your data in batches.
+
+Cell 8 — Batch processing
+
+def mask_transcripts(texts, client):
+    batch_size = 5
+    masked_texts = []
+    for i in range(0, len(texts), batch_size):
+        batch = texts[i:i + batch_size]
+        output = [None] * len(batch)
+        valid = [
+            (j, text)
+            for j, text in enumerate(batch)
+            if isinstance(text, str)
+            and text.strip()
+            and len(text) <= 5120
+        ]
+        if not valid:
+            masked_texts.extend(output)
+            continue
+        try:
+            results = client.recognize_pii_entities(
+                documents=[text for _, text in valid],
+                language="ja",
+                disable_service_logs=True
+            )
+            if len(results) != len(valid):
+                raise ValueError("Incomplete response")
+            for (j, text), result in zip(valid, results):
+                output[j] = replace_pii(text, result)
+        except Exception:
+            output = [None] * len(batch)
+        masked_texts.extend(output)
+    return masked_texts
+
+This simplified implementation withholds oversized documents and failed requests. For full-length STT transcripts, use the overlapping chunk implementation in the notebook I previously prepared.
+
+With pandas
+
+Assuming your transcript column is called Transcript:
+
+texts = df["Transcript"].tolist()
+masked_df = pd.DataFrame({
+    "masked_transcript": mask_transcripts(
+        texts,
+        client
+    )
+})
+
+With Synapse Spark
+
+For your first experiment, I would process 100 calls.
+
+sample_df = (
+    df.select("Transcript")
+      .limit(100)
+      .toPandas()
+)
+masked_texts = mask_transcripts(
+    sample_df["Transcript"].tolist(),
+    client
+)
+masked_df = spark.createDataFrame(
+    [(text,) for text in masked_texts],
+    schema="masked_transcript string"
+)
+
+You now have a Spark DataFrame containing only the candidate masked transcripts.
+
+For production processing, avoid converting your entire dataset to pandas or calling Azure independently from every Spark row.
+
+7. How I would analyze Azure’s performance
+
+Before implementing additional regex, I would first understand what Azure is already detecting in your Japanese STT data.
+
+You can aggregate the detected categories without storing the sensitive values.
+
+from collections import Counter
+category_counts = Counter()
+for result in results:
+    if result.is_error:
+        continue
+    for entity in result.entities:
+        category_counts[entity.category] += 1
+summary = pd.DataFrame(
+    category_counts.most_common(),
+    columns=["category", "detections"]
+)
+display(summary)
+
+An illustrative output would look like this.
+
+Category	Detections
+Person	183
+PhoneNumber	96
+Address	72
+DateTime	65
+Email	23
+JPBankAccountNumber	12
+
+This tells you what Azure is finding. You’ll still need to manually review a representative sample inside your restricted environment to determine what it is missing.
+
+I would pay particular attention to:
+
+* Japanese names transcribed in hiragana or katakana.
+* Numbers spoken digit by digit.
+* Insurance policy numbers.
+* Internal customer identifiers.
+* Medical diagnoses and medical histories.
+* Authentication information distributed across multiple speaker turns.
+
+These are the areas where additional rules might be necessary.
+
+8. What I would actually implement in your project
+
+I would start with three components.
+
+Component	Technology	Responsibility
+PII detection	Azure AI Language	Identify personal information using NLP
+Replacement	Python	Replace detected entities with placeholders or remove them
+Additional protection	Targeted regex and business rules	Address verified detection gaps and SPII
+
+There is no need to write a large regex-based masking system upfront.
+
+Let Azure do the detection first. Analyze its false negatives and introduce custom rules only where necessary.
+
+Also, I would avoid filtering detections by confidence initially. Even a low-confidence detection could contain real personal information, and for your use case, accidentally removing a little irrelevant text is generally preferable to leaking customer information.
+
+The one important distinction is that Azure PII detection cannot guarantee complete removal of SPII, particularly medical narratives. Until you’ve validated its performance, keep the resulting transcripts within your approved corporate environment.
+
+Official Microsoft documentation
+
+* Azure PII detection overview⁠￼
+* Supported PII entity categories⁠￼
+* TextAnalyticsClient Python documentation⁠￼
+* Azure Language API limits⁠￼
+
+My recommendation for tomorrow would be to get the endpoint and credential from your colleague, run Cells 1–4 with synthetic Japanese transcripts, and inspect the detected entities. Once you understand exactly what Azure returns, implementing the placeholder strategy becomes straightforward.
