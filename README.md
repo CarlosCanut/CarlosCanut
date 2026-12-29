@@ -1,25 +1,28 @@
 ## References
 
-- ID1_Evidence.xlsx — S7_Rank
-- [Hybrid ML experiment rankings]
-- [Selected routing configuration]
-- [MetLife reference slide: ML solution achieves 62.92% accuracy]
+- ID1_Evidence.xlsx — S8_Scenarios
+- ID1_Evidence.xlsx — S3_LLM
+- [Projected hybrid comparison chart]
+- [Business team's 90% benchmark]
+- [MetLife ranked-table and KPI card reference slides]
 - [Corporate PowerPoint template, if available]
 
 ## Task
 
-Create one editable PowerPoint slide presenting the selection of the ML model used within the hybrid classification architecture.
+Create one editable PowerPoint slide explaining the estimated contribution of hybrid classification under different LLM performance assumptions.
+
+This is the main business results slide.
 
 ## Content
 
 Section label:
-STT INTENT CLASSIFICATION | HYBRID MODEL SELECTION
+STT INTENT CLASSIFICATION | PROJECTED HYBRID PERFORMANCE
 
 Title:
-Selecting the best model for hybrid classification
+How much could hybrid classification improve results?
 
 Subtitle:
-Confidence-based routing | Projected performance assuming 90% LLM accuracy
+Projected scenarios | Independently selected routing configurations
 
 ## Visual style
 
@@ -29,62 +32,68 @@ Confidence-based routing | Projected performance assuming 90% LLM accuracy
 - Uppercase dark teal section label, 11 pt bold.
 - Gray subtitle, 14 pt.
 - Approximately 5% horizontal margins.
-- Match the ranked comparison table from slide 4.
-- Preserve generous whitespace above and below the table.
+- Use the corporate ranked-table style.
+- Use restrained colors highlighting gains and losses.
+- Preserve clean whitespace.
 
-## Main table
+## Upper section
 
-Create a large editable comparison table.
+Create an editable comparison table.
 
-Columns:
+| LLM accuracy | ML coverage | Selective accuracy | Hybrid accuracy | Improvement |
+|---|---|---|---|---|
+| 80% | Verified value | Verified value | 83.20% | +3.20 pp |
+| 85% | Verified value | Verified value | 85.58% | +0.58 pp |
+| 90% | Verified value | Verified value | 89.24% | -0.76 pp |
 
-| Method | ML coverage | Selective accuracy | Error capture rate | Projected hybrid accuracy |
+Verify these figures against the supplied evidence.
 
-Show the top three existing routing configurations evaluated under the same 90% LLM assumption.
+Use each scenario's corresponding selected model and threshold.
 
-Use gold, silver and bronze circular rank indicators.
+Do not assume identical ML coverage across scenarios.
 
-Table styling:
+Highlight positive improvements in dark teal and negative improvements in muted red.
 
-- Dark slate #263D46 header.
-- White bold header labels.
-- Alternating white and light gray rows.
-- Bold selected model.
-- Consistent percentage formatting.
-- Left-aligned method names.
-- Center-aligned numeric columns.
+Visually distinguish the 90% scenario as the business benchmark.
 
-The previously selected routing configuration was Logistic Regression using combined character and word features with keywords.
+## Lower section
 
-Verify the reported configuration, approximately 15% coverage and 84.9% selective accuracy.
+Create three equally sized rectangular KPI cards with subtle gray borders and shadows.
 
-Preserve the original model selection ranking.
+Small section heading:
+Expected impact per 10,000 calls
 
-Do not compare ranking candidates using different LLM assumptions.
+Card 1:
++320
+Additional correct classifications
+80% LLM scenario
 
-If comparable final results are only available for the selected configuration, show the ranked shortlist and a separate selected-model performance panel.
+Card 2:
++58
+Additional correct classifications
+85% LLM scenario
 
-## Supporting explanation
+Card 3:
+−76
+Fewer correct classifications
+90% LLM scenario
 
-Below the table, include three short definitions:
-
-Coverage — Percentage of calls handled by ML.
-
-Selective accuracy — Percentage of accepted predictions that are correct.
-
-Error capture rate — Percentage of potential ML mistakes delegated to the LLM.
+Recalculate these figures if the verified projections differ.
 
 ## Bottom takeaway
 
-Use a wide rectangular callout with subtle gray borders.
+Hybrid classification shows potential under the 80% and 85% scenarios. Further improvements are required to demonstrate an advantage against the 90% benchmark.
 
-Text:
-The model selected for hybrid routing can differ from the best standalone classifier because it is evaluated on the reliability of accepted predictions and its contribution to end-to-end performance.
+## Footnotes
+
+Projections assume the same expected LLM accuracy across confidence groups.
+
+Current GPT-5-mini execution remains incomplete and cannot yet provide a reliable end-to-end comparison.
 
 ## Footer
 
-Include the selected threshold, data source, confidentiality text and slide number 7.
+Include the source, confidentiality text and slide number 8.
 
 ## Speaker notes
 
-For standalone ML, every call requires a prediction. For hybrid classification, we can choose which predictions to accept. This changes the optimization objective and can lead to a different model being selected.
+We evaluated several hypothetical LLM performance levels to understand how the contribution of ML changes. At 80% LLM accuracy, the projected improvement is 320 additional correct classifications per 10,000 calls. At the 90% benchmark, the current routing configuration would marginally reduce performance, highlighting the need for additional optimization and validation.
