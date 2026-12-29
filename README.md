@@ -1,97 +1,87 @@
 ## References
 
-- ID1_Evidence.xlsx — S1_Distribution
-- [ID1 category distribution chart]
-- [MetLife reference slide: How many surrenders per day?]
+- [Business team's Claude Code classification results]
+- [Classification skill or methodology documentation]
+- ID1_Evidence.xlsx — S2_Review
+- [MetLife reference slide: Linked STT + Voicebot: Surrender volume]
 - [Corporate PowerPoint template, if available]
 
 ## Task
 
-Create one editable PowerPoint slide explaining the available dataset and the classification problem.
+Create one editable PowerPoint slide introducing the existing business team's LLM classification approach and reported results.
 
 ## Content
 
 Section label:
-STT INTENT CLASSIFICATION | DATA OVERVIEW
+STT INTENT CLASSIFICATION | BUSINESS BENCHMARK
 
 Title:
-35 of 94 intents have five or fewer calls
+Business review reports approximately 90% accuracy
 
 Subtitle:
-Primary intent classification (ID1) | Full source dataset | 94 possible categories
+Claude Code | Skill-based intent classification | Manual evaluation
 
 ## Visual style
 
-- 16:9 widescreen.
-- White background.
+- 16:9 white corporate slide.
 - Arial throughout.
-- Small uppercase dark teal section label, 11 pt bold.
-- Left-aligned dark navy title, 28–30 pt bold.
+- Dark navy #172B36 title, 28–30 pt bold.
+- Uppercase dark teal section label, 11 pt bold.
 - Gray subtitle, 14 pt.
-- Maintain approximately 5% horizontal margins.
-- Preserve generous whitespace between title, subtitle, chart and footer.
-- Use the same corporate layout as the reference slide.
-- No decorative illustrations, gradients or unnecessary icons.
+- Approximately 5% horizontal margins.
+- Generous whitespace.
+- Follow the supplied reference slide with three aligned KPI cards.
+- Use restrained rectangular shapes, thin light-gray borders and subtle shadows.
 
 ## Layout
 
-Use the left 70% of the content area for a vertical column chart and the right 30% for a KPI panel.
+Place three equally sized horizontal KPI cards below the subtitle.
 
-Chart title:
-Distribution of ID1 categories by available samples
+Each card should have a large left-aligned dark navy number, 28–32 pt bold, with a smaller descriptive label underneath.
 
-X-axis:
-Calls per category
+Card 1:
+~200
+Manually reviewed calls
 
-Y-axis:
-Number of categories
+Card 2:
+~90%
+Reported classification accuracy
 
-Use these values after verification:
+Card 3:
+94
+Target intent categories
 
-| Calls per category | Categories |
-|---|---|
-| 0 | 9 |
-| 1–5 | 26 |
-| 6–10 | 11 |
-| 11–20 | 17 |
-| 21–50 | 17 |
-| 51–100 | 8 |
-| 101+ | 6 |
+Verify the reviewed sample size against the source. If approximately 200 is unconfirmed, omit the sample size rather than inventing a number.
 
-Chart formatting:
+## Lower section
 
-- First two columns in dark teal #007D78.
-- Remaining columns in light gray-blue #CBD9DC.
-- Display exact category counts above each column.
-- Start the vertical axis at zero.
-- Use subtle horizontal gridlines.
-- No chart border or unnecessary legend.
+Add a bold section heading:
 
-## Right KPI panel
+Classification methodology
 
-Use a white rectangular panel with a subtle gray border, minimal corner rounding and a very soft shadow.
+Create a simple horizontal process diagram using four editable rectangular shapes connected by thin arrows:
 
-Small uppercase teal label:
-LOW-REPRESENTATION INTENTS
+STT transcript
+→ Claude Code
+→ Intent classification skill
+→ Predicted ID1
 
-Large dark navy number, 32–36 pt bold:
-37.2%
+Use light gray-blue fills for the input and intermediate steps and dark teal for the final prediction, with white text.
 
-Supporting text:
-35 out of 94 categories
-
-Additional explanation:
-9 categories have no examples.
-26 categories have only 1–5 examples.
+Below the diagram, add a short statement explaining that business reviewers manually assessed the resulting predictions.
 
 ## Bottom takeaway
 
-Limited representation across several intents constrains both model training and reliable performance evaluation.
+The business evaluation provides an initial reference benchmark for investigating alternative classification approaches.
+
+## Footnote
+
+The reported accuracy is based on a separate manually reviewed sample. Direct comparison requires evaluation on the same transcripts using consistent labeling criteria.
 
 ## Footer
 
-Use the supplied MetLife logo in the bottom-left corner, a small source reference, internal confidentiality text and slide number 1.
+Use the supplied corporate footer, source reference and slide number 2.
 
 ## Speaker notes
 
-Our objective is to predict one primary customer intent from 94 possible categories. However, more than one-third of these categories have five or fewer available examples, creating an important limitation for model development and evaluation.
+The business team has already demonstrated promising results through a skill-based classification approach using Claude Code. We use this result as a preliminary benchmark while investigating alternative implementations.
