@@ -1,209 +1,229 @@
-# STT Classification — Incremental Experiment Optimization and Evaluation
+# Extract Existing STT Classification Results for Stakeholder Presentation
 
-## Reference notebooks
+## References
 
 - ML experiments notebook: [INSERT FILE]
-- ML-only classification notebook: [INSERT FILE]
-- LLM-only classification notebook: [INSERT FILE]
-- Hybrid ML + LLM notebook: [INSERT FILE]
+- ML-only notebook: [INSERT FILE]
+- LLM-only notebook: [INSERT FILE]
+- Hybrid notebook: [INSERT FILE]
+- Existing experiment outputs directory: [INSERT IF AVAILABLE]
 
 # 1. Objective
 
-The existing notebooks are already implemented. I want to extend their evaluation capabilities, run new ML experiments and update the selected ML models based on the experimental results.
+Collect the existing evaluation results, tables and charts required to prepare a concise stakeholder presentation explaining:
 
-We have three classification architectures:
+1. Dataset limitations and category imbalance.
+2. Standalone ML performance.
+3. Classification strengths and weaknesses.
+4. Confidence-based hybrid routing.
+5. Projected hybrid performance.
+6. Current LLM evaluation limitations.
 
-1. Fully local ML classification.
-2. Full LLM classification.
-3. Hybrid ML + LLM classification.
+Prioritize reusing existing results.
 
-The new objectives are:
+This is an evidence extraction and reporting task.
 
-- Identify the best fully local ML model.
-- Identify the best ML model and confidence threshold for hybrid classification.
-- Evaluate how much introducing ML improves the current LLM.
-- Estimate the potential improvement when using a stronger LLM.
-- Generate understandable metrics, tables and visualizations suitable for technical analysis and stakeholder presentations.
+# 2. IMPORTANT — Check existing results first
 
-Cost is currently not a constraint. Prioritize classification quality and reliability.
+Before generating anything:
 
-# 2. IMPORTANT — Modification boundaries
+- Inspect existing notebook outputs.
+- Inspect existing evaluation cells.
+- Inspect existing CSV, JSON, Excel, Parquet and chart exports.
+- Inspect saved experiment results and existing predictions.
+- Identify which requested metrics, tables and charts are already available.
+- Verify that existing results correspond to the latest selected models and configurations.
 
-Preserve the existing notebook implementations.
+For each requested output:
 
-Prefer adding new Markdown and code cells. Modify existing cells only when strictly required to implement the requested changes.
+1. Reuse an existing exported artifact if available.
+2. Otherwise, export the existing notebook output or dataframe.
+3. If only the underlying predictions are available, calculate the missing metrics using those predictions.
+4. Only generate a new chart when an equivalent chart does not already exist.
 
-Permitted modifications include:
-
-- Removing embedding-based approaches and Ruri.
-- Adding or adjusting ML experiment configurations.
-- Retaining predictions and confidence scores required for evaluation.
-- Updating the selected ML model based on experiment results.
-- Updating model loading and model-specific parameters when required.
-- Updating the hybrid confidence threshold.
-- Updating Markdown cells that describe the selected models, methodology or evaluation.
-- Replacing obsolete or duplicated evaluation calculations when necessary.
+Do not regenerate equivalent results unnecessarily.
 
 Do not:
 
-- Rewrite entire notebooks.
-- Restructure existing pipelines.
-- Refactor unrelated code.
-- Change the existing data loading, cleaning or filtering.
-- Change TRAIN, VALIDATION or TEST splits.
-- Change PII masking.
-- Change LLM skills, prompts or API integration.
-- Change the existing LangGraph architecture.
-- Introduce new architectural patterns or unnecessary dependencies.
-- Introduce new model persistence mechanisms.
-- Rename existing variables unnecessarily.
-- Create interactive simulations, dashboards or widgets.
-- Duplicate existing functionality.
-- Execute unnecessary LLM requests.
+- Retrain ML models.
+- Repeat ML experiments.
+- Reoptimize thresholds.
+- Execute LLM requests.
+- Rerun entire notebooks.
+- Modify existing pipelines.
+- Change model configurations.
+- Change data preparation.
+- Introduce new dependencies.
+- Generate unnecessary evaluation metrics.
 
-Reuse the existing implementation, variables, functions, prediction outputs and model-loading mechanisms.
+Prefer extracting existing results without editing notebooks.
 
-Keep all changes minimal, readable and consistent with the current notebook style.
+If necessary, append minimal export or evaluation cells without modifying existing implementation cells.
 
-# 3. Remove embedding-based approaches
+If required data is unavailable, report what is missing instead of recreating the entire pipeline.
 
-Remove all embedding-based ML experiments and implementations from the four notebooks, including Ruri.
+# 3. Evaluation methodology
 
-Remove their associated:
+Use TEST results exclusively for reporting final model performance.
 
-- Model configurations.
-- Imports and dependencies used exclusively by those approaches.
-- Model downloading and initialization.
-- Embedding generation.
-- Embedding-specific preprocessing.
-- Training and inference branches.
-- Hybrid combinations involving embeddings.
-- Experimental comparisons.
-- Obsolete Markdown references.
+Use the configurations previously selected on VALIDATION.
 
-Preserve shared functionality required by the remaining approaches.
+Do not use TEST to select models or optimize thresholds.
 
-Do not introduce any new embedding models, pretrained transformer models or external model downloads.
+Do not mix VALIDATION and TEST performance in presentation tables or charts.
 
-The local ML experiments must focus on traditional machine learning and sparse text representations that can run locally on CPU.
+The presentation should communicate results using a single evaluation population.
 
-# 4. Notebook documentation
+Dataset overview statistics can use the complete dataset and TRAIN distribution where relevant. Clearly identify the population used.
 
-Update or add a short Markdown introduction to each notebook explaining:
+Keep experiment selection evidence available separately as technical supporting information.
 
-- What business question we are answering.
-- Which methodology we are using.
-- Why this methodology is appropriate.
-- Which metrics we evaluate.
-- How to interpret the results.
+# 4. Dataset evidence
 
-Before each new evaluation section, add a concise Markdown cell explaining:
+## D1 — Dataset overview
 
-- What we are calculating.
-- Why it matters.
-- The mathematical formula when relevant.
-- What the result means in business terms.
+Export a compact table containing:
 
-Keep explanations concise and easy to understand.
+- Total available transcripts.
+- Total expected intent categories.
+- Number of categories with observations.
+- Number of categories with zero observations.
+- Number of categories with 1–4 observations.
+- Number of categories with fewer than five observations, including zero.
+- Number of evaluated TEST transcripts.
 
-# 5. Experimental methodology
+Use the complete intent taxonomy to identify missing categories.
 
-Preserve the current data preparation and experimental methodology.
+Verify the previously observed 35 categories with fewer than five calls and nine categories with no calls.
 
-- TRAIN: model training and permitted calibration.
-- VALIDATION: model comparison and threshold optimization.
-- TEST: final independent evaluation.
+Avoid double counting.
 
-Never select models or optimize thresholds using TEST results.
+## D2 — Category distribution
 
-Use consistent labels, unique call identifiers and evaluation populations across approaches.
+Export the existing category distribution chart.
 
-The best standalone ML model and the best hybrid ML model can be different configurations.
+Prefer a sorted bar chart showing the number of transcripts per intent.
 
-Evaluate two hybrid scenarios:
+Highlight scarce and missing categories.
 
-### Scenario A — Actual LLM performance
+## D3 — Data availability by category
 
-Use the existing GPT-5-mini predictions to measure the real contribution of introducing ML.
+Export a summary table:
 
-### Scenario B — Projected LLM performance
+| Available examples | Categories | Percentage of categories | Total calls |
+|---|---|---|---|
+| 0 | | | |
+| 1–4 | | | |
+| 5–10 | | | |
+| 11–50 | | | |
+| 51+ | | | |
 
-The business team previously evaluated 100 manually reviewed transcripts and considered 90 classifications correct.
+Use TRAIN counts to describe learning-data availability and retain full dataset counts separately where available.
 
-Use 90% as a hypothetical LLM accuracy benchmark to estimate the potential contribution of ML when a stronger LLM becomes available.
+# 5. ML experiments and standalone evidence
 
-Clearly differentiate measured results from projections.
+## M1 — Selected model
 
-# 6. ML experiments notebook
+Export a compact table describing:
 
-This notebook is responsible for all ML experimentation, comparison and model selection.
+- Selected ML model.
+- Feature representation.
+- Main hyperparameters.
+- Classification target.
+- Selection criterion.
 
-Reuse the existing experiment framework and extend it only where necessary.
+Identify the existing selected configuration.
 
-## 6.1. ML experiments
+Do not repeat model selection.
 
-Preserve and run the existing non-embedding experiments.
+## M2 — Standalone ML results
 
-Include the current standalone and hybrid ML configurations as baselines, provided they do not use embeddings.
+Export TEST results:
 
-Evaluate relevant lightweight variations of:
+| Model | Evaluated calls | Correct | Incorrect | Accuracy | Macro F1 |
+|---|---|---|---|---|---|
 
-- TF-IDF + Logistic Regression.
-- TF-IDF + Linear SVM.
-- TF-IDF + calibrated Linear SVM.
-- Existing character n-gram configurations.
-- Existing word n-gram configurations, where appropriate for the Japanese preprocessing.
-- Combined sparse feature representations where supported.
-- Relevant regularization and class-weight configurations.
+Verify the previously reported 62.92% TEST accuracy.
 
-Reuse existing feature engineering and preprocessing.
+## M3 — Per-class performance
 
-Avoid unnecessarily large hyperparameter searches and expensive experiments.
+Export:
 
-Prioritize meaningful comparisons that could improve either standalone classification or selective classification.
-
-Store the validation predictions and confidence scores in memory so that threshold evaluations do not require retraining.
-
-## 6.2. Objective A — Best fully local ML model
-
-Evaluate every experiment using:
-
-- Overall accuracy.
-- Macro F1.
-- Weighted F1.
-- Correct predictions.
-- Incorrect predictions.
-- Errors per 10,000 calls.
-
-Generate a ranked comparison table:
-
-| Experiment | Model | Features | Parameters | Accuracy | Macro F1 | Weighted F1 | Errors per 10K |
+| Intent | Actual calls | Predicted calls | Correct | Incorrect by actual intent | Precision | Recall | F1 |
 |---|---|---|---|---|---|---|---|
 
-Model selection priority:
+Use the existing classification report whenever available.
 
-1. Highest validation accuracy.
-2. Highest macro F1 as tie-breaker.
-3. Per-class precision and recall to identify important weaknesses.
-4. Weighted F1 as a supporting metric.
+Clearly identify categories with insufficient evaluation support.
 
-Generate a Plotly grouped bar chart comparing accuracy, macro F1 and weighted F1 across experiments.
+## M4 — Correct and incorrect predictions by category
 
-Clearly identify the best fully local ML configuration and its improvement over the current baseline.
+Export a horizontal stacked bar chart grouped by actual intent.
 
-## 6.3. Objective B — Best ML model for hybrid routing
+- Green: correct predictions.
+- Red: incorrect predictions.
+- Show total calls.
+- Annotate recall percentage.
+- Sort by actual call volume.
+- Show the 15 most frequent intents for presentation readability.
 
-Evaluate how well each ML model distinguishes reliable predictions from unreliable predictions.
+Use TEST predictions.
 
-Use the existing confidence or margin mechanism.
+## M5 — Most frequent classification errors
 
-Evaluate cumulative acceptance thresholds across the complete achievable coverage range.
+Export the top 10 confusion pairs:
 
-Accept all predictions meeting or exceeding the corresponding threshold.
+| Actual intent | Predicted intent | Errors | Percentage of total errors |
+|---|---|---|---|
 
-Include 0% and 100% coverage.
+## M6 — Relationship between data availability and performance
 
-Calculate:
+Using existing TRAIN category frequencies and TEST predictions, export:
+
+| Training examples per category | Categories evaluated | TEST calls | Correct | Accuracy |
+|---|---|---|---|---|
+
+Use these groups:
+
+- 0
+- 1–4
+- 5–10
+- 11–50
+- 51+
+
+Mark groups without TEST observations as unavailable.
+
+Generate a simple bar chart only if sufficient observations exist.
+
+This analysis should demonstrate whether lower training-data availability is associated with weaker classification performance.
+
+# 6. Hybrid routing evidence
+
+## H1 — Selected routing model
+
+Export the existing selected configuration:
+
+- ML model.
+- Feature representation.
+- Main hyperparameters.
+- Confidence mechanism.
+- Selected confidence threshold.
+
+## H2 — Routing performance
+
+Export the selected configuration's TEST results:
+
+| Metric | Result |
+|---|---|
+| Total evaluated calls | |
+| ML accepted calls | |
+| LLM delegated calls | |
+| ML coverage | |
+| LLM delegation rate | |
+| Selective accuracy | |
+| Error capture rate | |
+
+Definitions:
 
 Coverage =
     accepted calls / total calls
@@ -211,507 +231,186 @@ Coverage =
 Selective accuracy =
     correct accepted calls / accepted calls
 
-Selective risk =
-    incorrect accepted calls / accepted calls
-
 Error capture rate =
-    incorrect rejected calls / total incorrect ML predictions
+    incorrect rejected calls / all incorrect ML predictions
 
-Additionally calculate:
+Verify the previously reported approximately 15% coverage and 84.9% selective accuracy for the configuration selected under the 90% LLM assumption.
 
-- Accepted calls.
-- Rejected calls.
-- Correct accepted predictions.
-- Incorrect accepted predictions.
-- Correct rejected predictions.
-- Incorrect rejected predictions.
+## H3 — Coverage vs selective accuracy
 
-Generate the following comparison tables.
+Export the existing coverage vs selective accuracy chart for the selected routing model.
 
-### Table A — Maximum coverage at fixed selective accuracy
+Highlight the previously selected operating point.
 
-| Experiment | Coverage @ 90% | Coverage @ 93% | Coverage @ 95% | Coverage @ 97% | Coverage @ 99% |
+If creating the chart from existing TEST predictions, keep the threshold fixed at the validation-selected value and use the curve exclusively for illustration.
+
+Do not select a new threshold.
+
+# 7. Hybrid projection evidence
+
+## P1 — Projected performance comparison
+
+Use previously selected configurations and corresponding TEST predictions.
+
+Export:
+
+| Assumed LLM accuracy | ML coverage | ML selective accuracy | Projected hybrid accuracy | Improvement in pp | Additional correct calls per 10K |
 |---|---|---|---|---|---|
 
-### Table B — Reliability at equivalent coverage
+Include the existing assumptions:
 
-Compare selective accuracy and error capture rate at coverage targets of:
-
-- 5%
-- 10%
-- 20%
-- 30%
-- 40%
-- 50%
-- 60%
 - 80%
-- 100%
+- 85%
+- 90%
+- 92.5%
+- 95%
+- 97.5%
 
-Report actual achievable coverage when confidence-score ties prevent exact targets.
+Create a presentation-ready subset containing only 80%, 85% and 90%.
 
-Generate a Plotly line chart:
+Verify the previously reported TEST projections:
 
-- X-axis: ML coverage.
-- Y-axis: selective accuracy.
-- One curve per ML experiment.
+- 80% LLM: approximately +3.20 pp.
+- 85% LLM: approximately +0.58 pp.
+- 90% LLM: approximately -0.76 pp.
 
-Compare models at equivalent operating points because raw confidence scores may differ between models.
+Report discrepancies instead of overwriting measured results.
 
-Do not independently maximize selective accuracy or error capture rate, as rejecting nearly everything can artificially improve both metrics.
-
-## 6.4. Actual hybrid optimization
-
-Perform this optimization only if existing LLM validation predictions are available.
-
-Align ML and LLM predictions using the existing unique call identifiers.
-
-For every ML configuration and confidence threshold, calculate:
-
-- Coverage.
-- Selective accuracy.
-- Error capture rate.
-- LLM-only accuracy.
-- LLM accuracy on accepted calls.
-- LLM accuracy on rejected calls.
-- Corrections.
-- Regressions.
-- Net additional correct calls.
-- Final hybrid accuracy.
-- Improvement in percentage points.
-- Additional correct calls per 10,000.
-
-Definitions:
-
-Correction =
-    Accepted ML prediction is correct while the LLM prediction is incorrect.
-
-Regression =
-    Accepted ML prediction is incorrect while the LLM prediction is correct.
-
-Net additional correct calls =
-    corrections - regressions
-
-Hybrid accuracy =
-    (correct accepted ML predictions +
-    correct delegated LLM predictions)
-    / total calls
-
-Accuracy improvement =
-    hybrid accuracy - LLM-only accuracy
-
-Additional correct calls per 10,000 =
-    accuracy improvement × 10000
-
-Generate a ranked comparison table containing the best operating point for each experiment.
-
-| Model | Threshold | Coverage | Selective accuracy | ECR | Corrections | Regressions | Net correct | Hybrid accuracy | Improvement |
-|---|---|---|---|---|---|---|---|---|---|
-
-Select the model and threshold maximizing actual hybrid validation accuracy.
-
-Use macro F1 as the secondary selection criterion.
-
-If LLM validation predictions are unavailable:
-
-- Skip actual hybrid optimization.
-- Do not execute additional LLM requests.
-- Use the projected 90% winner as the predefined routing candidate for actual hybrid TEST evaluation.
-- Clearly explain this limitation.
-
-## 6.5. Projected hybrid optimization
-
-Define a configurable parameter:
-
-PROJECTED_LLM_ACCURACY = 0.90
-
-Use actual ML validation predictions and selective accuracy.
-
-Assume the hypothetical LLM maintains the same expected accuracy across ML confidence levels.
-
-For every ML experiment and achievable threshold, calculate:
+Use these formulas:
 
 Projected hybrid accuracy =
     coverage × selective_accuracy
-    + (1 - coverage) × projected_llm_accuracy
+    + (1 - coverage) × assumed_llm_accuracy
 
-Projected improvement =
-    coverage × (selective_accuracy - projected_llm_accuracy)
+Improvement =
+    projected hybrid accuracy - assumed LLM accuracy
 
-Projected additional correct calls =
-    projected_improvement × total_calls
+Additional correct calls per 10,000 =
+    improvement × 10000
 
-Projected additional correct calls per 10,000 =
-    projected_improvement × 10000
+Preserve negative improvements.
 
-Generate a ranked table containing the optimal operating point for each experiment.
+## P2 — LLM-only vs projected hybrid
 
-| Model | Threshold | Coverage | Selective accuracy | ECR | Projected hybrid accuracy | Improvement | Additional correct per 10K |
-|---|---|---|---|---|---|---|---|
+Export a grouped bar chart comparing:
 
-Select the configuration maximizing projected hybrid validation accuracy.
+- Assumed LLM-only accuracy.
+- Projected hybrid accuracy.
 
-Include 0% ML coverage as a valid candidate.
+Show the 80%, 85% and 90% scenarios.
 
-Do not generate artificial LLM predictions or fabricate projected classification metrics that cannot be derived from aggregate accuracy.
+Annotate the improvement or deterioration in percentage points.
 
-## 6.6. Hybrid optimization visualizations
+## P3 — Coverage impact
 
-Generate the following Plotly charts.
+Export existing projected hybrid accuracy vs ML coverage charts for the 80% and 90% assumptions, if available.
 
-### Chart A — Actual hybrid accuracy vs ML coverage
+Include:
 
-Generate when actual LLM validation predictions are available.
+- LLM-only baseline.
+- Previously selected operating point.
+- Projected hybrid accuracy.
+- Regions of improvement and deterioration.
 
-### Chart B — Projected hybrid accuracy vs ML coverage
+Do not reoptimize configurations using TEST.
 
-Generate using the hypothetical 90% LLM accuracy.
+# 8. LLM execution diagnostics
 
-For both charts:
+## L1 — Current LLM execution quality
 
-- X-axis: ML coverage from 0% to 100%.
-- Y-axis: final hybrid accuracy.
-- One curve per ML experiment.
-- Horizontal LLM-only accuracy baseline.
-- Highlight the optimal operating point.
-- Highlight the maximum improvement.
-- Identify where increasing ML coverage reduces performance.
-- Identify where hybrid accuracy falls below LLM-only accuracy, if applicable.
+Extract the existing execution information:
 
-Include hover information with model, threshold, coverage, selective accuracy and improvement.
-
-Distinguish between the optimal operating point and the point where introducing ML becomes worse than using the LLM alone.
-
-Verify that:
-
-- 0% ML coverage reproduces LLM-only accuracy.
-- 100% ML coverage reproduces ML-only accuracy.
-
-## 6.7. Sensitivity analysis
-
-Repeat the projected optimization using the existing ML validation predictions for:
-
-PROJECTED_LLM_ACCURACIES = [
-    0.80,
-    0.85,
-    0.90,
-    0.925,
-    0.95,
-    0.975
-]
-
-Independently identify the optimal ML model and threshold for each hypothetical LLM accuracy.
-
-Generate:
-
-| LLM accuracy | Best ML model | Threshold | Coverage | Selective accuracy | Hybrid accuracy | Improvement | Additional correct per 10K |
-|---|---|---|---|---|---|---|---|
-
-Generate one Plotly figure with two subplots:
-
-- Optimal ML coverage vs assumed LLM accuracy.
-- Maximum projected improvement vs assumed LLM accuracy.
-
-Explain how the potential contribution of ML changes as stronger LLMs become available.
-
-Do not retrain models for this analysis.
-
-## 6.8. Final experiment selection
-
-Generate a final summary table:
-
-| Objective | Selected model | Configuration | Threshold | Coverage | Selective accuracy | Final validation accuracy |
-|---|---|---|---|---|---|---|
-| Best standalone ML | | | | | | |
-| Best actual hybrid | | | | | | |
-| Best projected hybrid | | | | | | |
-
-Clearly identify the winning ML configuration, hyperparameters, feature representation, confidence mechanism and threshold.
-
-Use these results to update the existing ML-only and hybrid implementations where required.
-
-Reuse the current model training, saving and loading mechanisms.
-
-Do not introduce a new model management architecture.
-
-# 7. ML-only notebook
-
-Preserve the existing implementation.
-
-Review the results from the experiments notebook.
-
-If a different standalone ML configuration performs better:
-
-- Update the selected ML model.
-- Update the required model-specific parameters.
-- Update the feature configuration when required.
-- Update model training or loading references when required.
-- Update the corresponding Markdown explanations.
-- Reproduce the exact winning experiment configuration.
-
-If the current configuration remains the winner, preserve it.
-
-Do not repeat experimentation or threshold optimization.
-
-Evaluate the selected standalone ML model on the complete eligible TEST dataset.
-
-Append the following evaluation sections.
-
-## 7.1. Overall results
-
-| Model | Total calls | Correct | Incorrect | Accuracy | Macro F1 | Weighted F1 | Errors per 10K |
-|---|---|---|---|---|---|---|---|
-
-## 7.2. Per-class results
-
-| Intent | Support | Predicted count | Precision | Recall | F1 | False positives | False negatives |
-|---|---|---|---|---|---|---|---|
-
-## 7.3. Visualizations
-
-Generate:
-
-- Filtered confusion matrix focusing on the most important errors.
-- Horizontal bar chart showing the most frequent confusion pairs.
-- Per-class precision and recall comparison for the most relevant intents.
-
-Reuse existing equivalent evaluations and visualizations where available.
-
-# 8. LLM-only notebook
-
-Preserve the existing LLM implementation completely.
-
-Do not modify:
-
-- Model configuration.
-- English or Japanese skills.
-- Prompts.
-- API integration.
-- PII masking.
-- LangGraph workflow.
-- Response processing.
-
-Only append the new evaluation and explanatory cells.
-
-Use the existing LLM predictions on TEST.
-
-Generate the same:
-
-- Overall results table.
-- Per-class results table.
-- Confusion matrix.
-- Most frequent confusion pairs chart.
-- Per-class precision and recall comparison.
-
-Additionally report:
-
+- Expected transcripts.
+- Requests attempted.
+- Successful requests.
 - Failed requests.
-- Invalid classifications.
+- Valid predictions.
 - Missing predictions.
-- Successful classification rate.
+- Prediction completion rate.
+- Accuracy among valid predictions.
+- End-to-end accuracy including missing predictions as unsuccessful.
 
-Do not silently exclude unsuccessful predictions from overall evaluation.
+Reconcile the previously observed 201 failed requests and 327 missing predictions.
 
-Reuse these predictions for hybrid evaluation wherever available.
+Do not assume these counts are mutually exclusive.
 
-# 9. Hybrid notebook
+Explain whether the execution is sufficiently complete to support a reliable model comparison.
 
-Preserve the existing hybrid architecture.
+Keep this information as technical appendix evidence.
 
-Update only the ML component and the corresponding routing configuration based on the experiments.
+Do not execute additional LLM requests.
 
-Where required:
+# 9. Export requirements
 
-- Change the selected ML model.
-- Update model-specific parameters.
-- Update the feature representation.
-- Update the existing model loading reference.
-- Update the confidence calculation when required by the winning model.
-- Update the selected confidence threshold.
-- Update Markdown descriptions.
+Create a dedicated folder named:
 
-Do not modify the LLM component or redesign the routing workflow.
+presentation_evidence/
 
-Use the validated actual hybrid winner when available. Otherwise, use the projected 90% winner.
+Prefer a single Excel workbook named:
 
-Ensure any previously generated predictions correspond to the newly selected ML configuration before evaluating them.
+STT_Presentation_Evidence.xlsx
 
-## 9.1. Actual hybrid evaluation
+Include one clearly named worksheet per requested table using the corresponding identifiers.
 
-Generate the same overall classification and per-class evaluation tables as the standalone notebooks.
+Examples:
 
-Additionally generate:
+- D1_Dataset_Overview
+- D3_Category_Distribution
+- M1_Selected_Model
+- M2_ML_Results
+- M3_Per_Class
+- M5_Confusion_Pairs
+- M6_Data_Availability
+- H1_Routing_Model
+- H2_Routing_Results
+- P1_Projections
+- L1_LLM_Diagnostics
 
-| Metric | Result |
-|---|---|
-| Selected ML model | |
-| Confidence threshold | |
-| ML coverage | |
-| LLM coverage | |
-| Accepted calls | |
-| Rejected calls | |
-| Selective accuracy | |
-| Selective risk | |
-| Error capture rate | |
-| LLM accuracy on accepted calls | |
-| LLM accuracy on rejected calls | |
-| Corrections | |
-| Regressions | |
-| Net additional correct calls | |
-| Additional correct calls per 10K | |
-| LLM-only accuracy | |
-| Hybrid accuracy | |
-| Improvement in percentage points | |
+Include an Evidence_Index worksheet containing:
 
-Calculate comparative metrics using aligned predictions from the same transcripts.
+- Evidence identifier.
+- Description.
+- Source notebook or existing file.
+- Source cell or dataframe, where identifiable.
+- Evaluation population.
+- Exported filename or worksheet.
+- Whether the result was reused, exported or newly calculated.
 
-Generate:
+Export charts as presentation-ready high-resolution PNG files where existing dependencies support it.
 
-- Filtered confusion matrix.
-- Plotly bar chart comparing corrections, regressions and net additional correct calls.
-- Table showing which intents benefit most from ML intervention and which experience regressions.
+Use filenames such as:
 
-Verify that the net improvement calculated from corrections and regressions matches the difference between hybrid and LLM-only accuracy.
+- D2_Category_Distribution.png
+- M4_Correct_Incorrect_By_Intent.png
+- M6_Training_Data_vs_Accuracy.png
+- H3_Coverage_vs_Accuracy.png
+- P2_Projected_Hybrid_Comparison.png
+- P3_Coverage_Impact.png
 
-## 9.2. Projected hybrid evaluation
+If Excel or PNG export requires unavailable dependencies, use existing supported formats such as CSV and HTML.
 
-Evaluate the configurations selected during validation for each hypothetical LLM accuracy scenario using their corresponding TEST ML predictions.
+Preserve existing valid exported artifacts.
 
-Generate:
+Do not include raw transcripts, personal information or customer identifiers.
 
-| Assumed LLM accuracy | Model | Threshold | Coverage | Selective accuracy | Projected hybrid accuracy | Improvement | Additional correct per 10K |
-|---|---|---|---|---|---|---|---|
+# 10. Final response
 
-Highlight the 90% business benchmark.
+At completion, provide a concise table:
 
-Do not reoptimize thresholds using TEST.
-
-Do not fabricate projected precision, recall, F1, corrections or regressions.
-
-# 10. Consolidated stakeholder results
-
-Append a final evaluation section to the hybrid notebook using available results from the three architectures.
-
-This section should provide the information required for a final management presentation.
-
-## 10.1. Actual measured performance
-
-| Metric | Full ML | Full LLM | Hybrid |
+| Evidence ID | Description | Status | Exact file path or worksheet |
 |---|---|---|---|
-| Model | | | |
-| Accuracy | | | |
-| Macro F1 | | | |
-| Weighted F1 | | | |
-| Correct calls | | | |
-| Incorrect calls | | | |
-| Errors per 10K | | | |
-| ML coverage | | | |
-| Selective accuracy | | | |
-| Error capture rate | | | |
-| Corrections | | | |
-| Regressions | | | |
-| Improvement vs LLM | | | |
-| Additional correct calls per 10K | | | |
 
-## 10.2. Projected future performance
+Use the following statuses:
 
-| Metric | Full ML | Hypothetical LLM | Projected hybrid |
-|---|---|---|---|
-| Accuracy | | 90% | |
-| Correct calls per 10K | | | |
-| Errors per 10K | | | |
-| ML coverage | | | |
-| Selective accuracy | | | |
-| Error capture rate | | | |
-| Improvement vs LLM | | | |
-| Additional correct calls per 10K | | | |
+- Existing artifact reused.
+- Existing result exported.
+- Calculated from existing predictions.
+- Unavailable.
 
-Use N/A for non-applicable metrics.
+Provide the exact absolute path of the presentation_evidence directory and Excel workbook.
 
-## 10.3. Presentation-ready visualizations
+Confirm which files I should provide to the presentation generation agent.
 
-Generate three concise Plotly charts:
+Do not generate the presentation yet.
 
-1. Grouped bar chart comparing actual accuracy, macro F1 and weighted F1 across architectures.
-
-2. Bar chart comparing errors per 10,000 calls across architectures, clearly separating measured and projected results.
-
-3. Line chart showing LLM-only accuracy vs projected hybrid accuracy across the hypothetical LLM performance scenarios.
-
-Use consistent colors, readable labels, direct values and descriptive titles.
-
-Keep the visualizations suitable for inclusion in PowerPoint slides.
-
-## 10.4. Executive conclusion
-
-Generate a concise, data-driven conclusion answering:
-
-- Which ML model performs best independently?
-- Which ML model performs best for hybrid routing?
-- Does introducing ML improve the current LLM?
-- How many additional calls are correctly classified per 10,000?
-- What is the optimal validated threshold and coverage?
-- Which intents benefit most from ML?
-- What improvement could be expected with a hypothetical 90% LLM?
-- How does the optimal ML configuration change as LLM performance improves?
-- At what coverage does additional ML intervention become detrimental?
-- Which architecture should be recommended based on the available evidence?
-
-Generate three short, slide-ready business findings.
-
-Do not hardcode conclusions or assume that hybrid must outperform the other approaches.
-
-# 11. Assumptions and limitations
-
-Clearly document that:
-
-- The 90% business benchmark comes from 90 correct classifications among 100 manually reviewed transcripts.
-- This estimate has sampling uncertainty.
-- Projected calculations assume constant expected LLM accuracy across ML confidence levels.
-- Actual LLM performance on delegated calls may differ.
-- Projected results require validation when a stronger LLM becomes available.
-- Projections are not measured results of a specific future LLM.
-- If reference labels are model-generated, evaluation represents agreement with those labels unless independently human-verified.
-
-# 12. Implementation order and final verification
-
-Complete the work in the following order:
-
-1. Inspect the existing notebooks and identify the minimum required modifications.
-2. Remove embedding-based approaches and Ruri.
-3. Extend the existing ML experiments and evaluation cells.
-4. Run the ML experiments where execution is available.
-5. Identify the winning configurations.
-6. Update the selected models and thresholds in the existing downstream notebooks.
-7. Append evaluation cells and visualizations.
-8. Verify mathematical consistency and notebook functionality.
-
-If experiments cannot be executed, do not invent winning models or replace the current non-embedding configurations without evidence.
-
-If the current model being removed uses embeddings, retain an existing supported non-embedding baseline and clearly identify it as provisional.
-
-If a metric requires unavailable predictions, report the missing dependency instead of restructuring the existing pipeline.
-
-Before finishing, verify that:
-
-- All embedding and Ruri approaches have been removed.
-- No unrelated implementation cells were modified.
-- Existing dataset splits remain unchanged.
-- Existing LLM inference functionality remains unchanged.
-- No unnecessary architecture or dependencies were introduced.
-- New evaluation cells reference existing variables correctly.
-- Updated models reproduce their selected experiment configurations.
-- No TEST results were used for model selection.
-- No results were fabricated.
-
-Provide a concise summary for each notebook containing:
-
-- Existing cells modified and why.
-- New cells added.
-- Embedding-related functionality removed.
-- Experiments executed.
-- Winning models and thresholds.
-- Remaining limitations or dependencies.
-
-The highest priority is preserving the existing working pipelines while extending their experimentation and evaluation capabilities.
-
-Make targeted changes only where required.
+Prioritize existing evidence, minimal computation and fast execution.
