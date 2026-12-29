@@ -1,28 +1,27 @@
 ## References
 
-- ID1_Evidence.xlsx — S8_Scenarios
+- ID1_Evidence.xlsx — S1_Distribution
 - ID1_Evidence.xlsx — S3_LLM
-- [Projected hybrid comparison chart]
-- [Business team's 90% benchmark]
-- [MetLife ranked-table and KPI card reference slides]
+- ID1_Evidence.xlsx — S4_Local
+- ID1_Evidence.xlsx — S8_Scenarios
+- ID1_Evidence.xlsx — S9_Decision
+- [MetLife reference slide: Linked STT + Voicebot: Surrender volume]
 - [Corporate PowerPoint template, if available]
 
 ## Task
 
-Create one editable PowerPoint slide explaining the estimated contribution of hybrid classification under different LLM performance assumptions.
-
-This is the main business results slide.
+Create one editable PowerPoint closing slide explaining the main findings and recommended next steps.
 
 ## Content
 
 Section label:
-STT INTENT CLASSIFICATION | PROJECTED HYBRID PERFORMANCE
+STT INTENT CLASSIFICATION | NEXT STEPS
 
 Title:
-How much could hybrid classification improve results?
+What is required to improve classification performance?
 
 Subtitle:
-Projected scenarios | Independently selected routing configurations
+Data enrichment | Reliable LLM evaluation | Hybrid optimization
 
 ## Visual style
 
@@ -32,68 +31,60 @@ Projected scenarios | Independently selected routing configurations
 - Uppercase dark teal section label, 11 pt bold.
 - Gray subtitle, 14 pt.
 - Approximately 5% horizontal margins.
-- Use the corporate ranked-table style.
-- Use restrained colors highlighting gains and losses.
-- Preserve clean whitespace.
+- Follow the supplied three-card reference layout.
+- Use simple white rectangular cards with thin gray borders, subtle shadows and minimal corner rounding.
+- Maintain generous whitespace.
+- Avoid decorative illustrations or unnecessary icons.
 
-## Upper section
+## Main layout
 
-Create an editable comparison table.
+Create three equally sized, horizontally aligned action cards.
 
-| LLM accuracy | ML coverage | Selective accuracy | Hybrid accuracy | Improvement |
-|---|---|---|---|---|
-| 80% | Verified value | Verified value | 83.20% | +3.20 pp |
-| 85% | Verified value | Verified value | 85.58% | +0.58 pp |
-| 90% | Verified value | Verified value | 89.24% | -0.76 pp |
+Each card should contain a small teal sequence number, a bold dark navy heading and three concise action items.
 
-Verify these figures against the supplied evidence.
+Card 01
 
-Use each scenario's corresponding selected model and threshold.
+EXPAND LABELED DATA
 
-Do not assume identical ML coverage across scenarios.
+- Obtain additional classified transcripts.
+- Prioritize missing and underrepresented intents.
+- Improve label quality through manual review.
 
-Highlight positive improvements in dark teal and negative improvements in muted red.
+Card 02
 
-Visually distinguish the 90% scenario as the business benchmark.
+VALIDATE LLM PERFORMANCE
+
+- Resolve current inference failures.
+- Evaluate a stronger approved LLM.
+- Compare approaches on the same reviewed calls.
+
+Card 03
+
+OPTIMIZE HYBRID ROUTING
+
+- Improve confidence estimation.
+- Refine model selection and routing thresholds.
+- Confirm performance on fresh unseen calls.
 
 ## Lower section
 
-Create three equally sized rectangular KPI cards with subtle gray borders and shadows.
+Add a wide rectangular callout using the corporate reference style.
 
-Small section heading:
-Expected impact per 10,000 calls
+Small uppercase teal heading:
+RECOMMENDED NEXT STEP
 
-Card 1:
-+320
-Additional correct classifications
-80% LLM scenario
+Main statement:
 
-Card 2:
-+58
-Additional correct classifications
-85% LLM scenario
+Obtain additional labeled data and access to a reliable LLM evaluation environment to determine the most effective production architecture.
 
-Card 3:
-−76
-Fewer correct classifications
-90% LLM scenario
+## Supporting conclusion
 
-Recalculate these figures if the verified projections differ.
-
-## Bottom takeaway
-
-Hybrid classification shows potential under the 80% and 85% scenarios. Further improvements are required to demonstrate an advantage against the 90% benchmark.
-
-## Footnotes
-
-Projections assume the same expected LLM accuracy across confidence groups.
-
-Current GPT-5-mini execution remains incomplete and cannot yet provide a reliable end-to-end comparison.
+The current experiments establish a local ML baseline and identify the conditions under which hybrid classification could improve overall performance.
 
 ## Footer
 
-Include the source, confidentiality text and slide number 8.
+Include the supplied MetLife logo, internal confidentiality text and slide number 9.
 
 ## Speaker notes
 
-We evaluated several hypothetical LLM performance levels to understand how the contribution of ML changes. At 80% LLM accuracy, the projected improvement is 320 additional correct classifications per 10,000 calls. At the 90% benchmark, the current routing configuration would marginally reduce performance, highlighting the need for additional optimization and validation.
+We have established a working local classification baseline and investigated the potential of hybrid routing. The next step is to improve data availability, complete a reliable LLM benchmark and validate whether combining both approaches consistently improves classification quality.
