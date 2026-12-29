@@ -1,87 +1,96 @@
 ## References
 
-- [Business team's Claude Code classification results]
-- [Classification skill or methodology documentation]
-- ID1_Evidence.xlsx — S2_Review
+- ID1_Evidence.xlsx — S3_LLM
+- [GPT-5-mini execution diagnostics]
+- [LLM-only classification notebook outputs]
 - [MetLife reference slide: Linked STT + Voicebot: Surrender volume]
 - [Corporate PowerPoint template, if available]
 
 ## Task
 
-Create one editable PowerPoint slide introducing the existing business team's LLM classification approach and reported results.
+Create one editable PowerPoint slide explaining the current internal LLM implementation and its evaluation limitations.
 
 ## Content
 
 Section label:
-STT INTENT CLASSIFICATION | BUSINESS BENCHMARK
+STT INTENT CLASSIFICATION | LLM APPROACH
 
 Title:
-Business review reports approximately 90% accuracy
+Initial GPT-5-mini evaluation remains in progress
 
 Subtitle:
-Claude Code | Skill-based intent classification | Manual evaluation
+GPT-5-mini | Skill-based classification | Internal implementation
 
 ## Visual style
 
-- 16:9 white corporate slide.
+- White 16:9 slide.
 - Arial throughout.
-- Dark navy #172B36 title, 28–30 pt bold.
-- Uppercase dark teal section label, 11 pt bold.
+- Left-aligned dark navy title, 28–30 pt bold.
+- Small uppercase dark teal section label, 11 pt bold.
 - Gray subtitle, 14 pt.
 - Approximately 5% horizontal margins.
-- Generous whitespace.
-- Follow the supplied reference slide with three aligned KPI cards.
-- Use restrained rectangular shapes, thin light-gray borders and subtle shadows.
+- Match the supplied three-card corporate reference.
+- Use generous whitespace and restrained shapes.
+- Avoid alarm-style graphics and excessive red.
 
 ## Layout
 
-Place three equally sized horizontal KPI cards below the subtitle.
-
-Each card should have a large left-aligned dark navy number, 28–32 pt bold, with a smaller descriptive label underneath.
+Create three equally sized KPI cards across the upper content area.
 
 Card 1:
-~200
-Manually reviewed calls
+[Total eligible calls]
+Evaluated transcripts
 
 Card 2:
-~90%
-Reported classification accuracy
+[Valid prediction count]
+Valid predictions
 
 Card 3:
-94
-Target intent categories
+[Completion percentage]
+Prediction completion rate
 
-Verify the reviewed sample size against the source. If approximately 200 is unconfirmed, omit the sample size rather than inventing a number.
+Use large dark navy numbers with smaller explanatory labels.
 
-## Lower section
+## Lower-left section
 
-Add a bold section heading:
+Header:
+LLM execution results
 
-Classification methodology
+Create one horizontal stacked bar chart illustrating the distribution of unique calls:
 
-Create a simple horizontal process diagram using four editable rectangular shapes connected by thin arrows:
+- Valid predictions: teal #007D78.
+- Invalid predictions: muted amber.
+- Missing predictions: light gray-blue #CBD9DC.
 
-STT transcript
-→ Claude Code
-→ Intent classification skill
-→ Predicted ID1
+Display counts and percentages directly on or beside each segment.
 
-Use light gray-blue fills for the input and intermediate steps and dark teal for the final prediction, with white text.
+Ensure categories are mutually exclusive and sum to the total number of eligible calls.
 
-Below the diagram, add a short statement explaining that business reviewers manually assessed the resulting predictions.
+## Lower-right section
+
+Create a subtle rectangular information panel.
+
+Uppercase teal heading:
+EVALUATION STATUS
+
+Include:
+
+- Accuracy among valid predictions, if available.
+- Number of successful predictions used for that calculation.
+- Main execution limitation.
+
+Do not combine failed requests and missing predictions without verifying their relationship.
 
 ## Bottom takeaway
 
-The business evaluation provides an initial reference benchmark for investigating alternative classification approaches.
-
-## Footnote
-
-The reported accuracy is based on a separate manually reviewed sample. Direct comparison requires evaluation on the same transcripts using consistent labeling criteria.
+Inference failures currently prevent a reliable assessment of the model's classification capabilities.
 
 ## Footer
 
-Use the supplied corporate footer, source reference and slide number 2.
+Include the source, confidentiality text and slide number 3.
 
 ## Speaker notes
 
-The business team has already demonstrated promising results through a skill-based classification approach using Claude Code. We use this result as a preliminary benchmark while investigating alternative implementations.
+We implemented the skill-based classification workflow using GPT-5-mini. However, incomplete inference affected the evaluation. We need to resolve these operational issues before drawing conclusions about the model's classification quality.
+
+Do not fabricate missing results or present incomplete execution as a reliable model benchmark.
