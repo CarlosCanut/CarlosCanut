@@ -1,95 +1,103 @@
 ## References
 
-- ID1_Evidence.xlsx — S4_Local
-- [Standalone ML experiment ranking]
-- [ML-only evaluation results]
-- [MetLife reference slide: ML solution achieves 62.92% accuracy]
+- ID1_Evidence.xlsx — S5_Intent
+- [Per-class prediction results]
+- [Correct and incorrect predictions chart]
+- [MetLife reference slide: How many surrenders per day?]
 - [Corporate PowerPoint template, if available]
 
 ## Task
 
-Create one editable PowerPoint slide presenting the best-performing fully local ML classification approaches.
+Create one editable PowerPoint slide showing where the selected standalone ML model succeeds and where it makes mistakes.
 
-Follow the ranked-table reference slide as closely as possible.
+Replicate the stacked-column chart and right-hand KPI panel layout of the supplied reference slide.
 
 ## Content
 
 Section label:
-STT INTENT CLASSIFICATION | LOCAL ML APPROACH
+STT INTENT CLASSIFICATION | ML PERFORMANCE
 
 Title:
-In-house ML achieves 62.92% accuracy
-
-Verify the reported accuracy against the supplied evidence.
+Classification performance varies across customer intents
 
 Subtitle:
-TF-IDF text representation | Traditional machine learning | Previously unseen calls
+Standalone ML | Correct and incorrect predictions by actual ID1 category
 
 ## Visual style
 
 - White background, 16:9.
 - Arial throughout.
-- Dark navy #172B36 title, 28–30 pt bold.
+- Dark navy title, 28–30 pt bold.
 - Uppercase dark teal section label, 11 pt bold.
 - Gray subtitle, 14 pt.
 - Approximately 5% horizontal margins.
-- Preserve substantial whitespace around the table.
-- Match the reference slide's table proportions and formatting.
+- Maintain generous whitespace.
+- Use a 70/30 chart and information panel layout.
 
-## Main table
+## Main visualization
 
-Create a large editable table occupying approximately 90% of slide width.
+Create a vertical stacked column chart using the 12 most frequent actual ID1 categories in the evaluation dataset.
 
-Columns:
+Each column must represent the total number of calls belonging to that actual intent.
 
-| Method | Feature representation | Accuracy | Macro F1 |
+Stacked segments:
 
-Show the top three existing ranked configurations.
+- Bottom: correctly classified calls, dark teal #007D78.
+- Top: incorrectly classified calls, light gray-blue #CBD9DC.
 
-Use small circular ranking indicators next to the method names:
+The total height must equal the actual number of calls in that category.
 
-- First: muted gold.
-- Second: muted silver.
-- Third: muted bronze.
+Chart requirements:
 
-Table styling:
+- Sort categories by decreasing actual sample count.
+- Display total calls above each column.
+- Display correct prediction counts inside the teal segment when space permits.
+- Use short intent names or ID1 identifiers.
+- Start the vertical axis at zero.
+- Use subtle gray gridlines.
+- Place a two-item legend underneath the chart.
+- Do not use a 100% stacked chart.
+- Avoid overlapping or rotated labels where possible.
 
-- Dark slate #263D46 header.
-- White bold header labels, 14 pt.
-- Alternating white and very light gray rows.
-- Thin horizontal dividers.
-- Left-aligned method and feature names.
-- Center-aligned numerical values.
-- Body text 14–16 pt.
-- Highlight the selected model using bold text.
+Legend:
+Correct predictions | Incorrect predictions
 
-The previously selected model was a calibrated Linear SVM using Sudachi word features and keywords.
+If category names are too long, use horizontal stacked bars.
 
-Verify the selected configuration and reported 62.92% accuracy.
+## Right-hand KPI panel
 
-Preserve the original experiment selection ranking.
+Uppercase teal heading:
+LARGEST SOURCE OF ERRORS
 
-Only display comparable performance results from previously unseen calls. If these are unavailable for alternative models, show the original shortlist and a separate performance summary for the selected model.
+Display:
 
-## Below the table
+[Intent name or ID]
 
-Add two concise metric explanations:
+[Number of missed calls]
 
-Accuracy — Percentage of calls assigned the correct intent.
+[Recall percentage]
 
-Macro F1 — Balance of precision and recall across evaluated intents, giving each intent equal importance.
+Supporting text:
+[Correct predictions] out of [total actual calls] were correctly identified.
+
+Use actual results.
+
+## Chart explanation
+
+Each column represents the actual number of calls for an intent. The teal proportion represents the percentage successfully identified for that category.
 
 ## Bottom takeaway
 
-Use a wide white rectangular callout with a subtle gray border, matching the reference slide.
+Classification errors are unevenly distributed across customer intents, highlighting opportunities for targeted improvements.
 
-Text:
-The local classifier establishes an independent performance baseline without requiring LLM inference.
+Only retain this statement if supported by the evidence.
 
 ## Footer
 
-Include evaluation sample size, source reference, confidentiality text and slide number 4.
+State that the chart displays the 12 most frequent evaluated intents and include their share of all evaluated calls.
+
+Include slide number 5 and the corporate footer.
 
 ## Speaker notes
 
-We compared several traditional machine learning configurations to determine how accurately we could classify customer intent using an entirely local solution. Accuracy measures overall performance, while macro F1 helps us understand performance across the different intent categories.
+This visualization allows us to identify which customer intents the model recognizes reliably and which generate the most errors. The proportion of correctly classified calls within each category represents its recall.
