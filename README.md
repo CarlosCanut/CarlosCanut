@@ -1,96 +1,95 @@
 ## References
 
-- ID1_Evidence.xlsx — S3_LLM
-- [GPT-5-mini execution diagnostics]
-- [LLM-only classification notebook outputs]
-- [MetLife reference slide: Linked STT + Voicebot: Surrender volume]
+- ID1_Evidence.xlsx — S4_Local
+- [Standalone ML experiment ranking]
+- [ML-only evaluation results]
+- [MetLife reference slide: ML solution achieves 62.92% accuracy]
 - [Corporate PowerPoint template, if available]
 
 ## Task
 
-Create one editable PowerPoint slide explaining the current internal LLM implementation and its evaluation limitations.
+Create one editable PowerPoint slide presenting the best-performing fully local ML classification approaches.
+
+Follow the ranked-table reference slide as closely as possible.
 
 ## Content
 
 Section label:
-STT INTENT CLASSIFICATION | LLM APPROACH
+STT INTENT CLASSIFICATION | LOCAL ML APPROACH
 
 Title:
-Initial GPT-5-mini evaluation remains in progress
+In-house ML achieves 62.92% accuracy
+
+Verify the reported accuracy against the supplied evidence.
 
 Subtitle:
-GPT-5-mini | Skill-based classification | Internal implementation
+TF-IDF text representation | Traditional machine learning | Previously unseen calls
 
 ## Visual style
 
-- White 16:9 slide.
+- White background, 16:9.
 - Arial throughout.
-- Left-aligned dark navy title, 28–30 pt bold.
-- Small uppercase dark teal section label, 11 pt bold.
+- Dark navy #172B36 title, 28–30 pt bold.
+- Uppercase dark teal section label, 11 pt bold.
 - Gray subtitle, 14 pt.
 - Approximately 5% horizontal margins.
-- Match the supplied three-card corporate reference.
-- Use generous whitespace and restrained shapes.
-- Avoid alarm-style graphics and excessive red.
+- Preserve substantial whitespace around the table.
+- Match the reference slide's table proportions and formatting.
 
-## Layout
+## Main table
 
-Create three equally sized KPI cards across the upper content area.
+Create a large editable table occupying approximately 90% of slide width.
 
-Card 1:
-[Total eligible calls]
-Evaluated transcripts
+Columns:
 
-Card 2:
-[Valid prediction count]
-Valid predictions
+| Method | Feature representation | Accuracy | Macro F1 |
 
-Card 3:
-[Completion percentage]
-Prediction completion rate
+Show the top three existing ranked configurations.
 
-Use large dark navy numbers with smaller explanatory labels.
+Use small circular ranking indicators next to the method names:
 
-## Lower-left section
+- First: muted gold.
+- Second: muted silver.
+- Third: muted bronze.
 
-Header:
-LLM execution results
+Table styling:
 
-Create one horizontal stacked bar chart illustrating the distribution of unique calls:
+- Dark slate #263D46 header.
+- White bold header labels, 14 pt.
+- Alternating white and very light gray rows.
+- Thin horizontal dividers.
+- Left-aligned method and feature names.
+- Center-aligned numerical values.
+- Body text 14–16 pt.
+- Highlight the selected model using bold text.
 
-- Valid predictions: teal #007D78.
-- Invalid predictions: muted amber.
-- Missing predictions: light gray-blue #CBD9DC.
+The previously selected model was a calibrated Linear SVM using Sudachi word features and keywords.
 
-Display counts and percentages directly on or beside each segment.
+Verify the selected configuration and reported 62.92% accuracy.
 
-Ensure categories are mutually exclusive and sum to the total number of eligible calls.
+Preserve the original experiment selection ranking.
 
-## Lower-right section
+Only display comparable performance results from previously unseen calls. If these are unavailable for alternative models, show the original shortlist and a separate performance summary for the selected model.
 
-Create a subtle rectangular information panel.
+## Below the table
 
-Uppercase teal heading:
-EVALUATION STATUS
+Add two concise metric explanations:
 
-Include:
+Accuracy — Percentage of calls assigned the correct intent.
 
-- Accuracy among valid predictions, if available.
-- Number of successful predictions used for that calculation.
-- Main execution limitation.
-
-Do not combine failed requests and missing predictions without verifying their relationship.
+Macro F1 — Balance of precision and recall across evaluated intents, giving each intent equal importance.
 
 ## Bottom takeaway
 
-Inference failures currently prevent a reliable assessment of the model's classification capabilities.
+Use a wide white rectangular callout with a subtle gray border, matching the reference slide.
+
+Text:
+The local classifier establishes an independent performance baseline without requiring LLM inference.
 
 ## Footer
 
-Include the source, confidentiality text and slide number 3.
+Include evaluation sample size, source reference, confidentiality text and slide number 4.
 
 ## Speaker notes
 
-We implemented the skill-based classification workflow using GPT-5-mini. However, incomplete inference affected the evaluation. We need to resolve these operational issues before drawing conclusions about the model's classification quality.
-
-Do not fabricate missing results or present incomplete execution as a reliable model benchmark.
+We compared several traditional machine learning configurations to determine how accurately we could classify customer intent using an entirely local solution. Accuracy measures overall performance, while macro F1 helps us understand performance across the different intent categories.
