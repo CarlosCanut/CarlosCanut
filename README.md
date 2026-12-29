@@ -1,25 +1,25 @@
 ## References
 
-- ID1_Evidence.xlsx — S6_Routing
-- [Selected routing model results]
-- [Reference image: Correct and kept local / Wrong and routed confusion matrix]
-- [MetLife corporate reference slides]
+- ID1_Evidence.xlsx — S7_Rank
+- [Hybrid ML experiment rankings]
+- [Selected routing configuration]
+- [MetLife reference slide: ML solution achieves 62.92% accuracy]
 - [Corporate PowerPoint template, if available]
 
 ## Task
 
-Create one editable PowerPoint slide explaining how ML confidence can determine which predictions should be retained locally and which should be delegated to an LLM.
+Create one editable PowerPoint slide presenting the selection of the ML model used within the hybrid classification architecture.
 
 ## Content
 
 Section label:
-STT INTENT CLASSIFICATION | CONFIDENCE-BASED ROUTING
+STT INTENT CLASSIFICATION | HYBRID MODEL SELECTION
 
 Title:
-Which predictions should ML handle independently?
+Selecting the best model for hybrid classification
 
 Subtitle:
-Selected routing classifier | Confidence-based acceptance and escalation
+Confidence-based routing | Projected performance assuming 90% LLM accuracy
 
 ## Visual style
 
@@ -29,100 +29,62 @@ Selected routing classifier | Confidence-based acceptance and escalation
 - Uppercase dark teal section label, 11 pt bold.
 - Gray subtitle, 14 pt.
 - Approximately 5% horizontal margins.
-- Match the corporate reference layouts.
-- Use simple rectangular shapes, subtle borders and generous whitespace.
+- Match the ranked comparison table from slide 4.
+- Preserve generous whitespace above and below the table.
 
-## Introduction
+## Main table
 
-Include one short sentence above the visualization:
-
-Predictions meeting the confidence threshold are retained locally. Remaining calls are delegated to the LLM.
-
-## Main visualization
-
-Use approximately 65% of the content area for a 2×2 routing outcome matrix.
-
-Use four equally sized editable rectangular cells.
-
-Rows:
-
-- Original ML prediction correct.
-- Original ML prediction incorrect.
+Create a large editable comparison table.
 
 Columns:
 
-- Kept locally.
-- Sent to LLM.
+| Method | ML coverage | Selective accuracy | Error capture rate | Projected hybrid accuracy |
 
-Populate the matrix exactly as follows:
+Show the top three existing routing configurations evaluated under the same 90% LLM assumption.
 
-Top-left:
-Correct and kept locally
-TN
-[Number of calls]
+Use gold, silver and bronze circular rank indicators.
 
-Top-right:
-Correct but sent to LLM
-FP
-[Number of calls]
+Table styling:
 
-Bottom-left:
-Incorrect and kept locally
-FN
-[Number of calls]
+- Dark slate #263D46 header.
+- White bold header labels.
+- Alternating white and light gray rows.
+- Bold selected model.
+- Consistent percentage formatting.
+- Left-aligned method names.
+- Center-aligned numeric columns.
 
-Bottom-right:
-Incorrect and sent to LLM
-TP
-[Number of calls]
+The previously selected routing configuration was Logistic Regression using combined character and word features with keywords.
 
-Color coding:
+Verify the reported configuration, approximately 15% coverage and 84.9% selective accuracy.
 
-- Correct and kept locally: medium teal.
-- Correct but sent to LLM: pale gray-blue.
-- Incorrect and kept locally: muted light red.
-- Incorrect and sent to LLM: dark teal.
+Preserve the original model selection ranking.
 
-Use large bold counts, smaller descriptive labels and small TP/TN/FP/FN identifiers.
+Do not compare ranking candidates using different LLM assumptions.
 
-Use white text on dark cells and dark text on light cells.
+If comparable final results are only available for the selected configuration, show the ranked shortlist and a separate selected-model performance panel.
 
-Define the positive event as an ML error requiring escalation.
+## Supporting explanation
 
-Use results from the selected routing model evaluated on previously unseen calls.
+Below the table, include three short definitions:
 
-The supplied matrix screenshot is a visual reference only. Do not reuse its numbers or confidence threshold.
+Coverage — Percentage of calls handled by ML.
 
-## Right-hand panel
+Selective accuracy — Percentage of accepted predictions that are correct.
 
-Display three vertically aligned metrics:
-
-ML COVERAGE
-[Percentage]
-Calls handled independently.
-
-SELECTIVE ACCURACY
-[Percentage]
-Reliability of accepted predictions.
-
-ERROR CAPTURE RATE
-[Percentage]
-Potential ML mistakes escalated.
-
-Use dark navy numbers and small uppercase teal labels.
+Error capture rate — Percentage of potential ML mistakes delegated to the LLM.
 
 ## Bottom takeaway
 
-Confidence-based routing allows us to retain reliable predictions while escalating potential classification errors.
+Use a wide rectangular callout with subtle gray borders.
 
-## Footnote
-
-An escalated error represents an opportunity for correction. Successful correction depends on the LLM.
+Text:
+The model selected for hybrid routing can differ from the best standalone classifier because it is evaluated on the reliability of accepted predictions and its contribution to end-to-end performance.
 
 ## Footer
 
-Include the corporate footer and slide number 6.
+Include the selected threshold, data source, confidentiality text and slide number 7.
 
 ## Speaker notes
 
-We are evaluating the routing decision separately from intent classification. Our objective is to retain correct predictions locally while identifying as many potential mistakes as possible before they become final decisions.
+For standalone ML, every call requires a prediction. For hybrid classification, we can choose which predictions to accept. This changes the optimization objective and can lead to a different model being selected.
