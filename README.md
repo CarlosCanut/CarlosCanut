@@ -1,27 +1,25 @@
 ## References
 
-- ID1_Evidence.xlsx — S5_Intent
-- [Per-class prediction results]
-- [Correct and incorrect predictions chart]
-- [MetLife reference slide: How many surrenders per day?]
+- ID1_Evidence.xlsx — S6_Routing
+- [Selected routing model results]
+- [Reference image: Correct and kept local / Wrong and routed confusion matrix]
+- [MetLife corporate reference slides]
 - [Corporate PowerPoint template, if available]
 
 ## Task
 
-Create one editable PowerPoint slide showing where the selected standalone ML model succeeds and where it makes mistakes.
-
-Replicate the stacked-column chart and right-hand KPI panel layout of the supplied reference slide.
+Create one editable PowerPoint slide explaining how ML confidence can determine which predictions should be retained locally and which should be delegated to an LLM.
 
 ## Content
 
 Section label:
-STT INTENT CLASSIFICATION | ML PERFORMANCE
+STT INTENT CLASSIFICATION | CONFIDENCE-BASED ROUTING
 
 Title:
-Classification performance varies across customer intents
+Which predictions should ML handle independently?
 
 Subtitle:
-Standalone ML | Correct and incorrect predictions by actual ID1 category
+Selected routing classifier | Confidence-based acceptance and escalation
 
 ## Visual style
 
@@ -31,73 +29,100 @@ Standalone ML | Correct and incorrect predictions by actual ID1 category
 - Uppercase dark teal section label, 11 pt bold.
 - Gray subtitle, 14 pt.
 - Approximately 5% horizontal margins.
-- Maintain generous whitespace.
-- Use a 70/30 chart and information panel layout.
+- Match the corporate reference layouts.
+- Use simple rectangular shapes, subtle borders and generous whitespace.
+
+## Introduction
+
+Include one short sentence above the visualization:
+
+Predictions meeting the confidence threshold are retained locally. Remaining calls are delegated to the LLM.
 
 ## Main visualization
 
-Create a vertical stacked column chart using the 12 most frequent actual ID1 categories in the evaluation dataset.
+Use approximately 65% of the content area for a 2×2 routing outcome matrix.
 
-Each column must represent the total number of calls belonging to that actual intent.
+Use four equally sized editable rectangular cells.
 
-Stacked segments:
+Rows:
 
-- Bottom: correctly classified calls, dark teal #007D78.
-- Top: incorrectly classified calls, light gray-blue #CBD9DC.
+- Original ML prediction correct.
+- Original ML prediction incorrect.
 
-The total height must equal the actual number of calls in that category.
+Columns:
 
-Chart requirements:
+- Kept locally.
+- Sent to LLM.
 
-- Sort categories by decreasing actual sample count.
-- Display total calls above each column.
-- Display correct prediction counts inside the teal segment when space permits.
-- Use short intent names or ID1 identifiers.
-- Start the vertical axis at zero.
-- Use subtle gray gridlines.
-- Place a two-item legend underneath the chart.
-- Do not use a 100% stacked chart.
-- Avoid overlapping or rotated labels where possible.
+Populate the matrix exactly as follows:
 
-Legend:
-Correct predictions | Incorrect predictions
+Top-left:
+Correct and kept locally
+TN
+[Number of calls]
 
-If category names are too long, use horizontal stacked bars.
+Top-right:
+Correct but sent to LLM
+FP
+[Number of calls]
 
-## Right-hand KPI panel
+Bottom-left:
+Incorrect and kept locally
+FN
+[Number of calls]
 
-Uppercase teal heading:
-LARGEST SOURCE OF ERRORS
+Bottom-right:
+Incorrect and sent to LLM
+TP
+[Number of calls]
 
-Display:
+Color coding:
 
-[Intent name or ID]
+- Correct and kept locally: medium teal.
+- Correct but sent to LLM: pale gray-blue.
+- Incorrect and kept locally: muted light red.
+- Incorrect and sent to LLM: dark teal.
 
-[Number of missed calls]
+Use large bold counts, smaller descriptive labels and small TP/TN/FP/FN identifiers.
 
-[Recall percentage]
+Use white text on dark cells and dark text on light cells.
 
-Supporting text:
-[Correct predictions] out of [total actual calls] were correctly identified.
+Define the positive event as an ML error requiring escalation.
 
-Use actual results.
+Use results from the selected routing model evaluated on previously unseen calls.
 
-## Chart explanation
+The supplied matrix screenshot is a visual reference only. Do not reuse its numbers or confidence threshold.
 
-Each column represents the actual number of calls for an intent. The teal proportion represents the percentage successfully identified for that category.
+## Right-hand panel
+
+Display three vertically aligned metrics:
+
+ML COVERAGE
+[Percentage]
+Calls handled independently.
+
+SELECTIVE ACCURACY
+[Percentage]
+Reliability of accepted predictions.
+
+ERROR CAPTURE RATE
+[Percentage]
+Potential ML mistakes escalated.
+
+Use dark navy numbers and small uppercase teal labels.
 
 ## Bottom takeaway
 
-Classification errors are unevenly distributed across customer intents, highlighting opportunities for targeted improvements.
+Confidence-based routing allows us to retain reliable predictions while escalating potential classification errors.
 
-Only retain this statement if supported by the evidence.
+## Footnote
+
+An escalated error represents an opportunity for correction. Successful correction depends on the LLM.
 
 ## Footer
 
-State that the chart displays the 12 most frequent evaluated intents and include their share of all evaluated calls.
-
-Include slide number 5 and the corporate footer.
+Include the corporate footer and slide number 6.
 
 ## Speaker notes
 
-This visualization allows us to identify which customer intents the model recognizes reliably and which generate the most errors. The proportion of correctly classified calls within each category represents its recall.
+We are evaluating the routing decision separately from intent classification. Our objective is to retain correct predictions locally while identifying as many potential mistakes as possible before they become final decisions.
